@@ -1,0 +1,110 @@
+# Builds the hub microservice and the UI plugin on every push and pull request.
+# A tag vX.Y.Z also publishes a GitHub release with both zips; the tag must match
+# the version in microservice/cumulocity.json, microservice/package.json and ui/package.json.
+name: Build and release
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*.*.*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: read
+        name: Read and compare versions
+        run: |
+          ms=$(jq -r .version microservice/cumulocity.json)
+          ms_pkg=$(jq -r .version microservice/package.json)
+          ui=$(jq -r .version ui/package.json)
+          echo "cumulocity.json $ms, microservice package.json $ms_pkg, ui package.json $ui"
+          if [ "$ms" != "$ms_pkg" ] || [ "$ms" != "$ui" ]; then
+            echo "::error::Versions differ: cumulocity.json $ms, microservice package.json $ms_pkg, ui package.json $ui"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/* ]] && [ "${GITHUB_REF_NAME#v}" != "$ms" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $ms"
+            exit 1
+          fi
+          echo "version=$ms" >> "$GITHUB_OUTPUT"
+
+  microservice:
+    needs: version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: microservice
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: microservice/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Build image and zip
+        run: npm run package
+      - run: mv build/software-hub.zip "build/software-hub-${{ needs.version.outputs.version }}.zip"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: software-hub
+          path: microservice/build/software-hub-*.zip
+          if-no-files-found: error
+
+  ui:
+    needs: version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - name: Build plugin zip
+        run: npx ng build
+      - run: mv dist/ui.zip "dist/software-hub-ui-${{ needs.version.outputs.version }}.zip"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: software-hub-ui
+          path: ui/dist/software-hub-ui-*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, microservice, ui]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" assets/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Software hub $TAG" \
+            --generate-notes

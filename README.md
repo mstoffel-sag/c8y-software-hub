@@ -33,6 +33,21 @@ npx ng build      # builds dist/ui.zip, the plugin
 The plugin pins Angular to the version Device Management 1025.26.0 ships (22.3.3, also in `overrides`), so
 the shared Angular modules match. Change both together when moving to a newer Web SDK.
 
+## Release
+
+`.github/workflows/release.yml` builds and tests both parts on every push to `master` and on pull requests.
+Pushing a tag `vX.Y.Z` also creates a GitHub release with `software-hub-X.Y.Z.zip` (microservice) and
+`software-hub-ui-X.Y.Z.zip` (plugin). The tag must match the version in `microservice/cumulocity.json`,
+`microservice/package.json` and `ui/package.json`, so bump all three first:
+
+```bash
+git tag v0.2.1
+git push origin v0.2.1
+```
+
+The workflow does not deploy to a tenant. Upload the zips with `c8y microservices create` and
+`c8y ui plugins versions create`.
+
 ## API
 
 Served at `/service/software-hub` in every subscribed tenant. Calls use the caller's own credentials, so
