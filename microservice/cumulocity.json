@@ -1,0 +1,30 @@
+{
+  "apiVersion": "v2",
+  "name": "software-hub",
+  "version": "0.1.0",
+  "provider": {
+    "name": "Cumulocity"
+  },
+  "isolation": "MULTI_TENANT",
+  "requiredRoles": [
+    "ROLE_INVENTORY_READ",
+    "ROLE_INVENTORY_CREATE",
+    "ROLE_INVENTORY_ADMIN",
+    "ROLE_TENANT_MANAGEMENT_READ"
+  ],
+  "roles": [],
+  "livenessProbe": {
+    "httpGet": { "path": "/health", "port": 80 },
+    "initialDelaySeconds": 30,
+    "periodSeconds": 15
+  },
+  "readinessProbe": {
+    "httpGet": { "path": "/health", "port": 80 },
+    "initialDelaySeconds": 10,
+    "periodSeconds": 10
+  },
+  "resources": {
+    "cpu": "0.5",
+    "memory": "256Mi"
+  }
+}
