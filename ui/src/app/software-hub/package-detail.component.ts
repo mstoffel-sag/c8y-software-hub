@@ -1,10 +1,12 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { HubError, HubService, ImportInfo, PackageDetail } from './hub.service';
 import { StatusBadgeComponent } from './status-badge.component';
 import { HUB_ROOT } from './tabs.factory';
+import { versionsText } from './text';
 
 /** One package: pick versions and import it, or change an existing import. */
 @Component({
@@ -13,10 +15,13 @@ import { HUB_ROOT } from './tabs.factory';
   imports: [CoreModule, FormsModule, RouterLink, StatusBadgeComponent],
   template: `
     <c8y-title>{{ pkg()?.name || ('Package' | translate) }}</c8y-title>
-    <c8y-breadcrumb>
-      <c8y-breadcrumb-item icon="search" [label]="'Software hub' | translate" [path]="'/' + root + '/browse'"></c8y-breadcrumb-item>
-      <c8y-breadcrumb-item [label]="pkg()?.name || ''"></c8y-breadcrumb-item>
-    </c8y-breadcrumb>
+    <!-- Breadcrumb items keep their first label, so re-create them per package. -->
+    @for (p of pkg() ? [pkg()!] : []; track p.ownerTenant + p.sourceId) {
+      <c8y-breadcrumb>
+        <c8y-breadcrumb-item icon="search" [label]="'Software hub' | translate" [path]="'/' + root + '/browse'"></c8y-breadcrumb-item>
+        <c8y-breadcrumb-item [label]="p.name"></c8y-breadcrumb-item>
+      </c8y-breadcrumb>
+    }
     @if (loading()) {
       <c8y-loading></c8y-loading>
     } @else if (pkg(); as p) {
@@ -40,7 +45,7 @@ import { HUB_ROOT } from './tabs.factory';
             <dt>{{ 'Owner' | translate }}</dt><dd>{{ p.ownerTenant }}</dd>
             @if (imp(); as i) {
               <dt>{{ 'Local item' | translate }}</dt>
-              <dd><a [href]="repoLink(i)">{{ 'Open in repository' | translate }}</a></dd>
+              <dd><a [routerLink]="['/', i.kind, i.localId]">{{ 'Open in repository' | translate }}</a></dd>
             }
           </dl>
         </div>
@@ -129,8 +134,11 @@ export class PackageDetailComponent implements OnInit {
   catalogNames = computed(() => (this.pkg()?.catalogs ?? []).map((c) => c.name).join(', '));
   allSelected = computed(() => !!this.pkg()?.versions.length && this.pkg()!.versions.every((v) => this.selected().has(v.sourceId)));
 
+  // The router reuses this component when only :owner/:sourceId change, so reload on every param change.
+  private params = this.route.paramMap.pipe(takeUntilDestroyed());
+
   ngOnInit() {
-    this.load();
+    this.params.subscribe(() => this.load());
   }
 
   async load() {
@@ -139,6 +147,7 @@ export class PackageDetailComponent implements OnInit {
     try {
       const [p, imports] = await Promise.all([this.hub.package(owner, sourceId), this.hub.imports()]);
       const i = imports.find((x) => x.ownerTenant === p.ownerTenant && x.sourceId === p.sourceId) ?? null;
+      p.versions.sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }));
       this.pkg.set(p);
       this.imp.set(i);
       this.mode = i?.mode ?? 'pinned';
@@ -231,8 +240,8 @@ export class PackageDetailComponent implements OnInit {
 
   async remove(i: ImportInfo) {
     const what = i.merged
-      ? `This removes the ${i.versions.length} hub versions from "${i.name}". The item and its own versions stay.`
-      : `This deletes "${i.name}" and its ${i.versions.length} versions from this tenant's repository. Devices can no longer install them.`;
+      ? `This removes ${versionsText(i.versions.length, 'hub version')} from "${i.name}". The item and its own versions stay.`
+      : `This deletes "${i.name}" and ${versionsText(i.versions.length, 'version')} from this tenant's repository. Devices can no longer install them.`;
     try {
       await this.modal.confirm('Remove import', what, Status.DANGER, { ok: 'Remove', cancel: 'Cancel' });
     } catch {
@@ -248,9 +257,5 @@ export class PackageDetailComponent implements OnInit {
     } finally {
       this.busy.set(false);
     }
-  }
-
-  repoLink(i: ImportInfo) {
-    return `#/${i.kind}/${i.localId}`;
   }
 }

@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { HubService, ImportInfo } from './hub.service';
 import { HUB_ROOT } from './tabs.factory';
+import { versionsText } from './text';
 
 /** Local packages that came from the hub. */
 @Component({
@@ -34,7 +35,7 @@ import { HUB_ROOT } from './tabs.factory';
               <th>{{ 'Mode' | translate }}</th>
               <th>{{ 'Updates' | translate }}</th>
               <th>{{ 'Last sync' | translate }}</th>
-              <th class="text-right">{{ 'Actions' | translate }}</th>
+              <th class="text-right" style="width: 1%">{{ 'Actions' | translate }}</th>
             </tr>
           </thead>
           <tbody>
@@ -59,8 +60,8 @@ import { HUB_ROOT } from './tabs.factory';
                   }
                 </td>
                 <td>{{ i.lastSync | date: 'medium' }}</td>
-                <td class="text-right text-nowrap">
-                  <a class="btn btn-default btn-xs" [href]="'#/' + i.kind + '/' + i.localId">{{ 'Open in repository' | translate }}</a>
+                <td class="text-right text-nowrap p-r-16">
+                  <a class="btn btn-default btn-xs" [routerLink]="['/', i.kind, i.localId]">{{ 'Open in repository' | translate }}</a>
                   <button class="btn btn-danger btn-xs m-l-4" type="button" [disabled]="busy() === i.localId" (click)="remove(i)">{{ 'Remove' | translate }}</button>
                 </td>
               </tr>
@@ -103,8 +104,8 @@ export class ImportedComponent implements OnInit {
 
   async remove(i: ImportInfo) {
     const what = i.merged
-      ? `This removes the ${i.versions.length} hub versions from "${i.name}". The item and its own versions stay.`
-      : `This deletes "${i.name}" and its ${i.versions.length} versions from this tenant's repository. Devices can no longer install them.`;
+      ? `This removes ${versionsText(i.versions.length, 'hub version')} from "${i.name}". The item and its own versions stay.`
+      : `This deletes "${i.name}" and ${versionsText(i.versions.length, 'version')} from this tenant's repository. Devices can no longer install them.`;
     try {
       await this.modal.confirm('Remove import', what, Status.DANGER, { ok: 'Remove', cancel: 'Cancel' });
     } catch {
