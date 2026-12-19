@@ -1,0 +1,256 @@
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
+import { HubError, HubService, ImportInfo, PackageDetail } from './hub.service';
+import { StatusBadgeComponent } from './status-badge.component';
+import { HUB_ROOT } from './tabs.factory';
+
+/** One package: pick versions and import it, or change an existing import. */
+@Component({
+  selector: 'hub-package-detail',
+  standalone: true,
+  imports: [CoreModule, FormsModule, RouterLink, StatusBadgeComponent],
+  template: `
+    <c8y-title>{{ pkg()?.name || ('Package' | translate) }}</c8y-title>
+    <c8y-breadcrumb>
+      <c8y-breadcrumb-item icon="search" [label]="'Software hub' | translate" [path]="'/' + root + '/browse'"></c8y-breadcrumb-item>
+      <c8y-breadcrumb-item [label]="pkg()?.name || ''"></c8y-breadcrumb-item>
+    </c8y-breadcrumb>
+    @if (loading()) {
+      <c8y-loading></c8y-loading>
+    } @else if (pkg(); as p) {
+      <div class="card">
+        <div class="card-header separator d-flex a-i-center gap-8">
+          <h4 class="card-title">{{ p.name }}</h4>
+          <hub-status-badge [status]="p.status"></hub-status-badge>
+          @if (imp()?.merged) {
+            <span class="tag tag--info">{{ 'Merged into local item' | translate }}</span>
+          }
+        </div>
+        <div class="card-block">
+          @if (p.description) {
+            <p>{{ p.description }}</p>
+          }
+          <dl class="dl-horizontal">
+            <dt>{{ 'Kind' | translate }}</dt><dd>{{ p.kind | translate }}</dd>
+            <dt>{{ 'Software type' | translate }}</dt><dd>{{ p.softwareType || '–' }}</dd>
+            <dt>{{ 'Device type' | translate }}</dt><dd>{{ p.deviceType || ('Any' | translate) }}</dd>
+            <dt>{{ 'Catalogs' | translate }}</dt><dd>{{ catalogNames() }}</dd>
+            <dt>{{ 'Owner' | translate }}</dt><dd>{{ p.ownerTenant }}</dd>
+            @if (imp(); as i) {
+              <dt>{{ 'Local item' | translate }}</dt>
+              <dd><a [href]="repoLink(i)">{{ 'Open in repository' | translate }}</a></dd>
+            }
+          </dl>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header separator"><h4 class="card-title">{{ 'Versions' | translate }}</h4></div>
+        <table class="table table-condensed">
+          <thead>
+            <tr>
+              <th style="width: 40px">
+                <label class="c8y-checkbox">
+                  <input type="checkbox" [checked]="allSelected()" (change)="selectAll($any($event.target).checked)" [attr.aria-label]="'Select all versions' | translate" />
+                  <span></span>
+                </label>
+              </th>
+              <th>{{ 'Version' | translate }}</th>
+              <th>{{ 'Binary' | translate }}</th>
+              <th>{{ 'In this tenant' | translate }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (v of p.versions; track v.sourceId) {
+              <tr>
+                <td>
+                  <label class="c8y-checkbox">
+                    <input type="checkbox" [checked]="selected().has(v.sourceId)" (change)="select(v.sourceId, $any($event.target).checked)" [attr.aria-label]="('Select version' | translate) + ' ' + v.version" />
+                    <span></span>
+                  </label>
+                </td>
+                <td>{{ v.version }}</td>
+                <td>{{ binaryLabel[v.binary] | translate }}</td>
+                <td>
+                  @if (v.imported) {
+                    <i c8yIcon="check" class="text-success"></i> {{ 'Imported' | translate }}
+                  } @else {
+                    <span class="text-muted">–</span>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+        <div class="card-footer separator d-flex a-i-center gap-16 flex-wrap">
+          <fieldset class="d-flex gap-16 m-0">
+            <legend class="sr-only">{{ 'Update mode' | translate }}</legend>
+            <label class="c8y-radio">
+              <input type="radio" name="mode" value="pinned" [(ngModel)]="mode" />
+              <span></span><span>{{ 'Pin: keep the selected versions' | translate }}</span>
+            </label>
+            <label class="c8y-radio">
+              <input type="radio" name="mode" value="follow" [(ngModel)]="mode" />
+              <span></span><span>{{ 'Follow: add new versions automatically' | translate }}</span>
+            </label>
+          </fieldset>
+          <div class="m-l-auto d-flex gap-8">
+            @if (imp(); as i) {
+              <button class="btn btn-default" type="button" [disabled]="busy()" (click)="remove(i)">{{ 'Remove import' | translate }}</button>
+              <button class="btn btn-primary" type="button" [disabled]="busy() || !changed()" (click)="save(i)">{{ 'Save changes' | translate }}</button>
+            } @else {
+              <button class="btn btn-primary" type="button" [disabled]="busy() || !selected().size" (click)="importPackage()">
+                {{ 'Import' | translate }} ({{ selected().size }})
+              </button>
+            }
+          </div>
+        </div>
+      </div>
+    }
+  `,
+})
+export class PackageDetailComponent implements OnInit {
+  private hub = inject(HubService);
+  private alert = inject(AlertService);
+  private modal = inject(ModalService);
+  private route = inject(ActivatedRoute);
+  readonly root = HUB_ROOT;
+  readonly binaryLabel = { hub: 'Uploaded, served by the hub', external: 'External URL', provided: 'Provided by the device' } as const;
+
+  pkg = signal<PackageDetail | null>(null);
+  imp = signal<ImportInfo | null>(null);
+  selected = signal(new Set<string>());
+  loading = signal(true);
+  busy = signal(false);
+  mode: 'pinned' | 'follow' = 'pinned';
+
+  catalogNames = computed(() => (this.pkg()?.catalogs ?? []).map((c) => c.name).join(', '));
+  allSelected = computed(() => !!this.pkg()?.versions.length && this.pkg()!.versions.every((v) => this.selected().has(v.sourceId)));
+
+  ngOnInit() {
+    this.load();
+  }
+
+  async load() {
+    const { owner, sourceId } = this.route.snapshot.params;
+    this.loading.set(true);
+    try {
+      const [p, imports] = await Promise.all([this.hub.package(owner, sourceId), this.hub.imports()]);
+      const i = imports.find((x) => x.ownerTenant === p.ownerTenant && x.sourceId === p.sourceId) ?? null;
+      this.pkg.set(p);
+      this.imp.set(i);
+      this.mode = i?.mode ?? 'pinned';
+      // Imported package: the selection is what is imported. New package: preselect the latest version.
+      const latest = [...p.versions].sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0];
+      this.selected.set(new Set(i ? p.versions.filter((v) => v.imported).map((v) => v.sourceId) : latest ? [latest.sourceId] : []));
+    } catch (e) {
+      this.alert.addServerFailure(e);
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  select(id: string, on: boolean) {
+    const s = new Set(this.selected());
+    on ? s.add(id) : s.delete(id);
+    this.selected.set(s);
+  }
+
+  selectAll(on: boolean) {
+    this.selected.set(new Set(on ? this.pkg()!.versions.map((v) => v.sourceId) : []));
+  }
+
+  changed() {
+    const i = this.imp();
+    if (!i) return false;
+    const imported = new Set(i.versions.map((v) => v.sourceId));
+    const sel = this.selected();
+    return i.mode !== this.mode || sel.size !== imported.size || [...sel].some((id) => !imported.has(id));
+  }
+
+  async importPackage(merge = false) {
+    const p = this.pkg()!;
+    this.busy.set(true);
+    try {
+      const res = await this.hub.importPackage({
+        ownerTenant: p.ownerTenant,
+        sourceId: p.sourceId,
+        catalogId: p.catalogs[0]?.id,
+        mode: this.mode,
+        versions: [...this.selected()],
+        merge,
+      });
+      const skipped = res.skippedVersions?.length ? ` Skipped versions that already exist locally: ${res.skippedVersions.join(', ')}.` : '';
+      this.alert.success(`Imported ${p.name} into the ${p.kind} repository.${skipped}`);
+      await this.load();
+    } catch (e) {
+      if (!merge && e instanceof HubError && e.status === 409 && e.message.includes('merge')) {
+        await this.offerMerge(p);
+      } else {
+        this.alert.addServerFailure(e);
+      }
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private async offerMerge(p: PackageDetail) {
+    try {
+      await this.modal.confirm(
+        'Package already exists',
+        `This tenant's repository already has a ${p.kind} item named "${p.name}". Add the selected versions to it? Its own versions stay as they are.`,
+        Status.INFO,
+        { ok: 'Add to existing item', cancel: 'Cancel' },
+      );
+    } catch {
+      return; // cancelled
+    }
+    await this.importPackage(true);
+  }
+
+  async save(i: ImportInfo) {
+    const imported = new Set(i.versions.map((v) => v.sourceId));
+    const sel = this.selected();
+    this.busy.set(true);
+    try {
+      await this.hub.updateImport(i.localId, {
+        mode: this.mode,
+        addVersions: [...sel].filter((id) => !imported.has(id)),
+        removeVersions: [...imported].filter((id) => !sel.has(id)),
+      });
+      this.alert.success(`Updated ${i.name}.`);
+      await this.load();
+    } catch (e) {
+      this.alert.addServerFailure(e);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async remove(i: ImportInfo) {
+    const what = i.merged
+      ? `This removes the ${i.versions.length} hub versions from "${i.name}". The item and its own versions stay.`
+      : `This deletes "${i.name}" and its ${i.versions.length} versions from this tenant's repository. Devices can no longer install them.`;
+    try {
+      await this.modal.confirm('Remove import', what, Status.DANGER, { ok: 'Remove', cancel: 'Cancel' });
+    } catch {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.hub.removeImport(i.localId);
+      this.alert.success(`Removed ${i.name}.`);
+      await this.load();
+    } catch (e) {
+      this.alert.addServerFailure(e);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  repoLink(i: ImportInfo) {
+    return `#/${i.kind}/${i.localId}`;
+  }
+}
