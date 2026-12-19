@@ -87,3 +87,16 @@ describe("copyItemFields", () => {
     });
   });
 });
+
+describe("normalizeIds", () => {
+  it("turns numeric ids into strings and leaves the rest alone", async () => {
+    const { normalizeIds } = await import("../src/model.js");
+    expect(normalizeIds({ catalogId: 322475435, versions: [1, "2"], mode: "pinned" })).toEqual({
+      catalogId: "322475435",
+      versions: ["1", "2"],
+      mode: "pinned",
+    });
+    expect(normalizeIds({ versions: "all" })).toEqual({ versions: "all" });
+    expect(normalizeIds(undefined)).toBeUndefined();
+  });
+});

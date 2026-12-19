@@ -3,9 +3,14 @@ import { HttpError } from "./c8y.js";
 import { streamBinary } from "./binaries.js";
 import { callerClient, callerContext, config, hostingTenant } from "./context.js";
 import * as hub from "./hub.js";
+import { normalizeIds } from "./model.js";
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
+app.use((req, _res, next) => {
+  req.body = normalizeIds(req.body);
+  next();
+});
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 

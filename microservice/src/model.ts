@@ -86,3 +86,14 @@ export function copyItemFields(source: ManagedObject): Record<string, unknown> {
   if (source.c8y_Filter) out.c8y_Filter = source.c8y_Filter;
   return out;
 }
+
+/** JSON clients often send ids as numbers; the hub works with string ids, as the platform returns them. */
+export function normalizeIds(body: unknown): unknown {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+  const out: Record<string, unknown> = { ...(body as Record<string, unknown>) };
+  const str = (v: unknown) => (typeof v === "number" && Number.isInteger(v) ? String(v) : v);
+  for (const k of ["catalogId", "sourceId"]) out[k] = str(out[k]);
+  for (const k of ["versions", "addVersions", "removeVersions"]) if (Array.isArray(out[k])) out[k] = (out[k] as unknown[]).map(str);
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  return out;
+}
