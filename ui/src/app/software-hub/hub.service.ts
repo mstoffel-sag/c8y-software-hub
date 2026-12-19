@@ -54,6 +54,26 @@ export interface ImportInfo {
   updatesAvailable?: number;
 }
 
+export type OfferedTo = 'all' | string[];
+
+export interface OwnedCatalog extends Catalog {
+  offeredTo: OfferedTo;
+  subscribers?: string[];
+}
+
+export interface Subtenant {
+  id: string;
+  domain?: string;
+  company?: string;
+  hubSubscribed: boolean;
+}
+
+export interface OwnerInfo {
+  owner: boolean;
+  tenant: string;
+  subtenants?: Subtenant[];
+}
+
 export class HubError extends Error {
   constructor(
     readonly status: number,
@@ -67,6 +87,36 @@ export class HubError extends Error {
 @Injectable({ providedIn: 'root' })
 export class HubService {
   private fetchClient = inject(FetchClient);
+  private ownerInfo?: Promise<OwnerInfo>;
+
+  /** Whether this tenant owns catalogs. Cached; a failure (hub not reachable) counts as "not an owner". */
+  owner(refresh = false): Promise<OwnerInfo> {
+    if (refresh || !this.ownerInfo) {
+      this.ownerInfo = this.call<OwnerInfo>('GET', '/owner').catch(() => ({ owner: false, tenant: '' }));
+    }
+    return this.ownerInfo;
+  }
+
+  ownedCatalogs() {
+    return this.call<OwnedCatalog[]>('GET', '/catalogs?scope=owned');
+  }
+
+  createCatalog(body: { name: string; description: string; offeredTo: OfferedTo }) {
+    return this.call<OwnedCatalog>('POST', '/catalogs', body);
+  }
+
+  updateCatalog(id: string, body: { name?: string; description?: string; offeredTo?: OfferedTo }) {
+    return this.call<OwnedCatalog>('PATCH', `/catalogs/${id}`, body);
+  }
+
+  deleteCatalog(id: string) {
+    return this.call('DELETE', `/catalogs/${id}`);
+  }
+
+  /** Publish a repository item into a catalog, or withdraw it. */
+  setPublished(catalogId: string, itemId: string, published: boolean) {
+    return this.call(published ? 'PUT' : 'DELETE', `/catalogs/${catalogId}/packages/${itemId}`);
+  }
 
   offeredCatalogs() {
     return this.call<Catalog[]>('GET', '/catalogs?scope=offered');

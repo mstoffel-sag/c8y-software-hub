@@ -1,7 +1,7 @@
 // Hub logic: catalogs (owner side), subscriptions, packages and imports (subscriber side).
 
 import { C8yClient, HttpError, type ManagedObject } from "./c8y.js";
-import { type CallerContext, hostingTenant, parentTenant, serviceClient } from "./context.js";
+import { type CallerContext, hostingTenant, parentTenant, serviceClient, subscribedTenants } from "./context.js";
 import {
   CATALOG_TYPE,
   KINDS,
@@ -30,6 +30,8 @@ export interface Catalog {
   description: string;
   offeredTo: OfferedTo;
   packageCount?: number;
+  /** Owner view only: the tenants subscribed to this catalog. */
+  subscribers?: string[];
   subscribed?: boolean;
   subscriptionId?: string;
 }
@@ -62,12 +64,63 @@ async function publishedItems(client: C8yClient): Promise<ManagedObject[]> {
   return items.filter((i) => kindOfItem(i));
 }
 
+export interface OwnerInfo {
+  owner: boolean;
+  tenant: string;
+  mode: "enterprise";
+  /** Tenants a catalog can be offered to; hubSubscribed says whether they can use the hub yet. */
+  subtenants?: { id: string; domain?: string; company?: string; hubSubscribed: boolean }[];
+}
+
+/** Whether the caller's tenant owns catalogs and, if so, which tenants it can offer them to. */
+export async function ownerInfo(ctx: CallerContext): Promise<OwnerInfo> {
+  if (ctx.tenant !== hostingTenant()) return { owner: false, tenant: ctx.tenant, mode: "enterprise" };
+  const svc = await serviceClient(ctx.tenant);
+  const [res, subscribed] = await Promise.all([
+    svc.get<{ tenants: { id: string; domain?: string; company?: string; parent?: string }[] }>("/tenant/tenants?pageSize=2000"),
+    subscribedTenants(),
+  ]);
+  const subtenants = res.tenants
+    .filter((t) => t.id !== ctx.tenant && (!t.parent || t.parent === ctx.tenant))
+    .map((t) => ({ id: t.id, domain: t.domain, company: t.company, hubSubscribed: subscribed.includes(t.id) }))
+    .sort((a, b) => (a.domain ?? a.id).localeCompare(b.domain ?? b.id));
+  return { owner: true, tenant: ctx.tenant, mode: "enterprise", subtenants };
+}
+
+/** catalog id -> tenants subscribed to it, read from each subtenant the hub runs in. */
+async function catalogSubscribers(owner: string): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  const tenants = (await subscribedTenants()).filter((t) => t !== owner);
+  await Promise.all(
+    tenants.map(async (tenant) => {
+      try {
+        if ((await parentTenant(owner, tenant)) !== owner) return;
+        const subs = await (await serviceClient(tenant)).listMos({ type: SUBSCRIPTION_TYPE });
+        for (const s of subs) {
+          const sub = s[SUBSCRIPTION_TYPE];
+          if (sub?.ownerTenant !== owner || !sub.catalogId) continue;
+          const id = String(sub.catalogId);
+          out.set(id, [...(out.get(id) ?? []), tenant]);
+        }
+      } catch (e) {
+        console.warn(`Could not read catalog subscriptions of ${tenant}:`, (e as Error).message);
+      }
+    }),
+  );
+  return out;
+}
+
 export async function listOwnedCatalogs(ctx: CallerContext): Promise<Catalog[]> {
   requireOwner(ctx);
-  const [mos, items] = await Promise.all([ctx.client.listMos({ type: CATALOG_TYPE }), publishedItems(ctx.client)]);
+  const [mos, items, subscribers] = await Promise.all([
+    ctx.client.listMos({ type: CATALOG_TYPE }),
+    publishedItems(ctx.client),
+    catalogSubscribers(ctx.tenant),
+  ]);
   return mos.map((mo) => ({
     ...toCatalog(mo, ctx.tenant),
     packageCount: items.filter((i) => (i[PUBLISHED]?.catalogs ?? []).includes(mo.id)).length,
+    subscribers: (subscribers.get(mo.id) ?? []).sort(),
   }));
 }
 

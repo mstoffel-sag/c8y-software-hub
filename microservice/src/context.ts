@@ -39,6 +39,11 @@ async function serviceUsers(): Promise<Map<string, ServiceUser>> {
   return users;
 }
 
+/** Tenants the hub application is subscribed to (the hosting tenant included). */
+export async function subscribedTenants(): Promise<string[]> {
+  return [...(await serviceUsers()).keys()];
+}
+
 /** Client acting as the hub's service user in the given tenant. */
 export async function serviceClient(tenant: string): Promise<C8yClient> {
   let user = (await serviceUsers()).get(tenant);

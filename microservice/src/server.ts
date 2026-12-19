@@ -26,6 +26,9 @@ app.get("/health", (_req, res) => {
   res.json({ status: "UP", hostingTenant: hostingTenant(), mode: "enterprise" });
 });
 
+// Whether the caller owns catalogs, and the tenants it can offer them to
+app.get("/owner", h(async (req) => hub.ownerInfo(await callerContext(req))));
+
 // Catalogs: owned (hosting tenant) or offered (subtenants)
 app.get(
   "/catalogs",
