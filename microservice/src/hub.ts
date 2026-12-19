@@ -382,17 +382,27 @@ export async function importPackage(ctx: CallerContext, body: any) {
   if (existing) throw new HttpError(409, `Package already imported as ${existing.item.id}; use PATCH /imports/${existing.item.id}`);
   const clash = (
     await ctx.client.listMos({ query: `type eq '${item.type}' and name eq '${String(item.name).replace(/'/g, "''")}'` })
-  ).filter(
-    (m) => !m[SOURCE],
-  );
-  if (clash.length) throw new HttpError(409, `A local ${kind} item named "${item.name}" already exists (${clash[0].id})`);
-
+  ).filter((m) => !m[SOURCE]);
   const now = new Date().toISOString();
-  const local = await ctx.client.createMo({
-    ...copyItemFields(item),
-    [SOURCE]: { ownerTenant: access.owner, catalogId, sourceId: item.id, mode, importedAt: now, lastSync: now },
-  } as Omit<ManagedObject, "id">);
-  await createLocalVersions(ctx, local.id, kind, access.owner, item.id, versions.filter((v) => wanted.includes(v.id)));
+  const meta = { ownerTenant: access.owner, catalogId, sourceId: item.id, mode, importedAt: now, lastSync: now };
+  const chosen = versions.filter((v) => wanted.includes(v.id));
+
+  if (clash.length) {
+    // A local item with this name exists (created by hand or reported by devices). Merge only when asked:
+    // link it to the source and add the hub versions next to its own, which stay untouched.
+    if (body?.merge !== true) {
+      throw new HttpError(409, `A local ${kind} item named "${item.name}" already exists (${clash[0].id}); send "merge": true to link it`);
+    }
+    const target = clash[0];
+    const own = new Set((await ctx.client.childAdditions(target.id)).map((v) => String(v[KINDS[kind].fragment]?.version)));
+    const skipped = chosen.filter((v) => own.has(v.version)).map((v) => v.version);
+    await ctx.client.updateMo(target.id, { [SOURCE]: { ...meta, merged: true } });
+    await createLocalVersions(ctx, target.id, kind, access.owner, item.id, chosen.filter((v) => !own.has(v.version)));
+    return { ...(await getImport(ctx, target.id)), merged: true, skippedVersions: skipped };
+  }
+
+  const local = await ctx.client.createMo({ ...copyItemFields(item), [SOURCE]: meta } as Omit<ManagedObject, "id">);
+  await createLocalVersions(ctx, local.id, kind, access.owner, item.id, chosen);
   return getImport(ctx, local.id);
 }
 
@@ -415,6 +425,7 @@ function describeImport(imp: LocalImport, sourceVersionIds?: string[]) {
     mode: src.mode,
     importedAt: src.importedAt,
     lastSync: src.lastSync,
+    merged: src.merged === true || undefined,
     versions: [...imp.versions.values()].map((v) => ({
       localId: v.id,
       sourceId: v[SOURCE].sourceId,
@@ -467,5 +478,7 @@ export async function updateImport(ctx: CallerContext, localId: string, body: an
 export async function deleteImport(ctx: CallerContext, localId: string) {
   const imp = await getLocalImport(ctx, localId);
   for (const v of imp.versions.values()) await ctx.client.deleteMo(v.id);
-  await ctx.client.deleteMo(imp.item.id);
+  // A merged item existed before the import: unlink it and keep it with its own versions.
+  if (imp.item[SOURCE].merged) await ctx.client.updateMo(imp.item.id, { [SOURCE]: null });
+  else await ctx.client.deleteMo(imp.item.id);
 }
