@@ -39,7 +39,7 @@
     "prettier": "^3.8.1",
     "typescript": "~6.0.2"
   },
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "overrides": {
     "@angular/animations": "$@angular/animations",
     "@angular/common": "$@angular/common",

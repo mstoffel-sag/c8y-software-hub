@@ -68,3 +68,7 @@ the standard inventory permissions apply.
 | GET / POST | `/imports` | Subtenant | `{sourceId, catalogId?, mode: "pinned" \| "follow", versions: "all" \| [ids]}` |
 | GET / PATCH / DELETE | `/imports/{localId}` | Subtenant | `{mode?, addVersions?, removeVersions?}` |
 | GET | `/binaries/{sourceVersionId}` | Devices | Streams the binary if this tenant imported the version |
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).
