@@ -4,6 +4,7 @@ import { InventoryService } from '@c8y/client';
 import { ActionBarFactory, ActionBarItem, CoreModule } from '@c8y/ngx-components';
 import { Observable, filter, from, map, of, startWith, switchMap } from 'rxjs';
 import { HubService } from './hub.service';
+import { HubListMarker } from './list-marker';
 import { HUB_ROOT } from './tabs.factory';
 
 const SOURCE = 'c8y_SoftwareHubSource';
@@ -58,6 +59,11 @@ export class RepositoryLabelFactory implements ActionBarFactory {
   private state = inject(HubOriginState);
   private injector = inject(Injector);
   private catalogNames?: Promise<Map<string, string>>;
+
+  constructor() {
+    // Action bar factories are created on app start, so this is where the list marker starts too.
+    inject(HubListMarker).start();
+  }
 
   get(): Observable<ActionBarItem[]> {
     return this.router.events.pipe(
