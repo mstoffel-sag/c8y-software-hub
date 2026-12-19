@@ -27,7 +27,7 @@ import { versionsText } from './text';
           [horizontal]="false"
         ></c8y-ui-empty-state>
       } @else {
-        <table class="table table-striped table-condensed">
+        <table class="table table-striped hub-table">
           <thead>
             <tr>
               <th>{{ 'Name' | translate }}</th>
@@ -61,8 +61,8 @@ import { versionsText } from './text';
                 </td>
                 <td>{{ i.lastSync | date: 'medium' }}</td>
                 <td class="text-right text-nowrap p-r-16">
-                  <a class="btn btn-default btn-xs" [routerLink]="['/', i.kind, i.localId]">{{ 'Open in repository' | translate }}</a>
-                  <button class="btn btn-danger btn-xs m-l-4" type="button" [disabled]="busy() === i.localId" (click)="remove(i)">{{ 'Remove' | translate }}</button>
+                  <a class="btn btn-default btn-sm" [routerLink]="['/', i.kind, i.localId]">{{ 'Open in repository' | translate }}</a>
+                  <button class="btn btn-danger btn-sm m-l-4" type="button" [disabled]="busy() === i.localId" (click)="remove(i)">{{ 'Remove' | translate }}</button>
                 </td>
               </tr>
             }

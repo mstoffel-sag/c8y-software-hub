@@ -23,7 +23,7 @@ import { Catalog, HubService } from './hub.service';
           [horizontal]="false"
         ></c8y-ui-empty-state>
       } @else {
-        <table class="table table-striped table-condensed">
+        <table class="table table-striped hub-table">
           <thead>
             <tr>
               <th>{{ 'Catalog' | translate }}</th>

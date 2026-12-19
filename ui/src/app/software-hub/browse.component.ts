@@ -27,7 +27,7 @@ import { HUB_ROOT } from './tabs.factory';
             }
           </select>
         </div>
-        <div class="c8y-select-wrapper" style="max-width: 160px">
+        <div class="c8y-select-wrapper" style="max-width: 220px">
           <select class="form-control" [(ngModel)]="kind" [attr.aria-label]="'Kind' | translate">
             <option value="">{{ 'Software and firmware' | translate }}</option>
             <option value="software">{{ 'Software' | translate }}</option>
@@ -53,7 +53,7 @@ import { HUB_ROOT } from './tabs.factory';
           [horizontal]="false"
         ></c8y-ui-empty-state>
       } @else {
-        <table class="table table-striped table-condensed">
+        <table class="table table-striped hub-table">
           <thead>
             <tr>
               <th>{{ 'Name' | translate }}</th>

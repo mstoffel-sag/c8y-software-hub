@@ -37,7 +37,7 @@ import { versionsText } from './text';
           @if (p.description) {
             <p>{{ p.description }}</p>
           }
-          <dl class="dl-horizontal">
+          <dl class="dl-horizontal hub-details">
             <dt>{{ 'Kind' | translate }}</dt><dd>{{ p.kind | translate }}</dd>
             <dt>{{ 'Software type' | translate }}</dt><dd>{{ p.softwareType || '–' }}</dd>
             <dt>{{ 'Device type' | translate }}</dt><dd>{{ p.deviceType || ('Any' | translate) }}</dd>
@@ -53,7 +53,7 @@ import { versionsText } from './text';
 
       <div class="card">
         <div class="card-header separator"><h4 class="card-title">{{ 'Versions' | translate }}</h4></div>
-        <table class="table table-condensed">
+        <table class="table hub-table">
           <thead>
             <tr>
               <th style="width: 40px">

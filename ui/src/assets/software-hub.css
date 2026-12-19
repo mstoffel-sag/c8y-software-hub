@@ -1,0 +1,25 @@
+/* Tables in the Software hub match Device Management's own data grids:
+   14px body text, bold sentence-case headers, the same row padding. */
+/* Device Management styles the first header row with three pseudo-classes, so match that specificity. */
+.table.hub-table > thead:first-child > tr:first-child > th,
+.table.hub-table > thead > tr > th {
+  font-size: 14px;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: normal;
+  padding: 10px 8px;
+}
+.table.hub-table > tbody > tr > td {
+  font-size: 14px;
+  line-height: 20px;
+  padding: 13px 8px;
+  vertical-align: middle;
+}
+.hub-table .small {
+  font-size: 12px;
+}
+.hub-details dt,
+.hub-details dd {
+  font-size: 14px;
+  line-height: 24px;
+}

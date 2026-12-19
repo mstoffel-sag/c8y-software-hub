@@ -1,3 +1,4 @@
+import '../assets/software-hub.css';
 import { NavigatorNode, gettext, hookNavigator, hookRoute, hookTab } from '@c8y/ngx-components';
 import { HUB_ROOT, SoftwareHubTabFactory } from './software-hub/tabs.factory';
 
