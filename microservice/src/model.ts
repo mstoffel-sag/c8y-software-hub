@@ -97,3 +97,46 @@ export function normalizeIds(body: unknown): unknown {
   for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
   return out;
 }
+
+export interface TenantInfo {
+  id: string;
+  domain?: string;
+  company?: string;
+  parent?: string;
+}
+
+export interface Subtenant {
+  id: string;
+  domain?: string;
+  company?: string;
+  /** Whether the hub is subscribed there, so the tenant can use a catalog yet. */
+  hubSubscribed: boolean;
+}
+
+/**
+ * Tenants the owner can offer catalogs to: its direct subtenants. A tenant without a parent is
+ * listed too, because the tenant API only returns a parent to the management tenant.
+ */
+export function selectSubtenants(tenants: TenantInfo[], owner: string, hubTenants: string[]): Subtenant[] {
+  return tenants
+    .filter((t) => t.id !== owner && (!t.parent || t.parent === owner))
+    .map((t) => ({ id: t.id, domain: t.domain, company: t.company, hubSubscribed: hubTenants.includes(t.id) }))
+    .sort((a, b) => (a.domain ?? a.id).localeCompare(b.domain ?? b.id));
+}
+
+/** Adds the owner's catalogs a tenant subscribed to (its subscription objects) to a catalog id -> tenants map. */
+export function addSubscribers(
+  into: Map<string, string[]>,
+  tenant: string,
+  subscriptions: ManagedObject[],
+  owner: string,
+): Map<string, string[]> {
+  for (const s of subscriptions) {
+    const sub = s[SUBSCRIPTION_TYPE] as { ownerTenant?: string; catalogId?: unknown } | undefined;
+    const id = String(sub?.catalogId ?? "");
+    if (sub?.ownerTenant !== owner || !isId(id)) continue;
+    const list = into.get(id) ?? [];
+    if (!list.includes(tenant)) into.set(id, [...list, tenant]);
+  }
+  return into;
+}

@@ -10,6 +10,9 @@ import {
   SUBSCRIPTION_TYPE,
   type Kind,
   type OfferedTo,
+  type Subtenant,
+  type TenantInfo,
+  addSubscribers,
   classifyUrl,
   copyItemFields,
   isBaseVersion,
@@ -19,6 +22,7 @@ import {
   latestVersion,
   localUrl,
   parseOfferedTo,
+  selectSubtenants,
 } from "./model.js";
 
 // ---------- shapes returned by the API ----------
@@ -69,7 +73,7 @@ export interface OwnerInfo {
   tenant: string;
   mode: "enterprise";
   /** Tenants a catalog can be offered to; hubSubscribed says whether they can use the hub yet. */
-  subtenants?: { id: string; domain?: string; company?: string; hubSubscribed: boolean }[];
+  subtenants?: Subtenant[];
 }
 
 /** Whether the caller's tenant owns catalogs and, if so, which tenants it can offer them to. */
@@ -77,14 +81,10 @@ export async function ownerInfo(ctx: CallerContext): Promise<OwnerInfo> {
   if (ctx.tenant !== hostingTenant()) return { owner: false, tenant: ctx.tenant, mode: "enterprise" };
   const svc = await serviceClient(ctx.tenant);
   const [res, subscribed] = await Promise.all([
-    svc.get<{ tenants: { id: string; domain?: string; company?: string; parent?: string }[] }>("/tenant/tenants?pageSize=2000"),
+    svc.get<{ tenants: TenantInfo[] }>("/tenant/tenants?pageSize=2000"),
     subscribedTenants(),
   ]);
-  const subtenants = res.tenants
-    .filter((t) => t.id !== ctx.tenant && (!t.parent || t.parent === ctx.tenant))
-    .map((t) => ({ id: t.id, domain: t.domain, company: t.company, hubSubscribed: subscribed.includes(t.id) }))
-    .sort((a, b) => (a.domain ?? a.id).localeCompare(b.domain ?? b.id));
-  return { owner: true, tenant: ctx.tenant, mode: "enterprise", subtenants };
+  return { owner: true, tenant: ctx.tenant, mode: "enterprise", subtenants: selectSubtenants(res.tenants, ctx.tenant, subscribed) };
 }
 
 /** catalog id -> tenants subscribed to it, read from each subtenant the hub runs in. */
@@ -95,13 +95,7 @@ async function catalogSubscribers(owner: string): Promise<Map<string, string[]>>
     tenants.map(async (tenant) => {
       try {
         if ((await parentTenant(owner, tenant)) !== owner) return;
-        const subs = await (await serviceClient(tenant)).listMos({ type: SUBSCRIPTION_TYPE });
-        for (const s of subs) {
-          const sub = s[SUBSCRIPTION_TYPE];
-          if (sub?.ownerTenant !== owner || !sub.catalogId) continue;
-          const id = String(sub.catalogId);
-          out.set(id, [...(out.get(id) ?? []), tenant]);
-        }
+        addSubscribers(out, tenant, await (await serviceClient(tenant)).listMos({ type: SUBSCRIPTION_TYPE }), owner);
       } catch (e) {
         console.warn(`Could not read catalog subscriptions of ${tenant}:`, (e as Error).message);
       }

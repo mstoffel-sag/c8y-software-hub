@@ -7,7 +7,9 @@ import {
   isOffered,
   latestVersion,
   localUrl,
+  addSubscribers,
   parseOfferedTo,
+  selectSubtenants,
 } from "../src/model.js";
 
 describe("classifyUrl", () => {
@@ -98,5 +100,47 @@ describe("normalizeIds", () => {
     });
     expect(normalizeIds({ versions: "all" })).toEqual({ versions: "all" });
     expect(normalizeIds(undefined)).toBeUndefined();
+  });
+});
+
+describe("selectSubtenants", () => {
+  const tenants = [
+    { id: "t1", domain: "owner.example.com" },
+    { id: "t3", domain: "zeta.example.com", parent: "t1" },
+    { id: "t2", domain: "alpha.example.com", parent: "t1" },
+    { id: "t9", domain: "other.example.com", parent: "t8" },
+    { id: "t4" },
+  ];
+  it("lists the owner's subtenants sorted by domain, without the owner itself", () => {
+    expect(selectSubtenants(tenants, "t1", []).map((t) => t.id)).toEqual(["t2", "t4", "t3"]);
+  });
+  it("leaves out tenants under another parent", () => {
+    expect(selectSubtenants(tenants, "t1", []).some((t) => t.id === "t9")).toBe(false);
+  });
+  it("marks tenants the hub runs in", () => {
+    const out = selectSubtenants(tenants, "t1", ["t1", "t3"]);
+    expect(out.find((t) => t.id === "t3")?.hubSubscribed).toBe(true);
+    expect(out.find((t) => t.id === "t2")?.hubSubscribed).toBe(false);
+  });
+  it("returns an empty list when there are no subtenants", () => {
+    expect(selectSubtenants([{ id: "t1" }], "t1", ["t1"])).toEqual([]);
+  });
+});
+
+describe("addSubscribers", () => {
+  const sub = (ownerTenant: string, catalogId: unknown) => ({ id: "1", c8y_SoftwareHubSubscription: { ownerTenant, catalogId } });
+  it("collects tenants per catalog across subtenants", () => {
+    const map = new Map<string, string[]>();
+    addSubscribers(map, "t2", [sub("t1", "100"), sub("t1", "200")], "t1");
+    addSubscribers(map, "t3", [sub("t1", "100")], "t1");
+    expect(Object.fromEntries(map)).toEqual({ "100": ["t2", "t3"], "200": ["t2"] });
+  });
+  it("ignores subscriptions to another owner and malformed ones", () => {
+    const map = addSubscribers(new Map(), "t2", [sub("t7", "100"), sub("t1", undefined), sub("t1", "abc"), { id: "2" }], "t1");
+    expect(map.size).toBe(0);
+  });
+  it("accepts numeric catalog ids and counts a tenant once per catalog", () => {
+    const map = addSubscribers(new Map(), "t2", [sub("t1", 100), sub("t1", "100")], "t1");
+    expect(Object.fromEntries(map)).toEqual({ "100": ["t2"] });
   });
 });
