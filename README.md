@@ -4,7 +4,10 @@ Lets subtenants subscribe to software and firmware catalogs of their enterprise 
 packages into their own repository. Binaries stay with the catalog owner; imported versions link to the
 hub, which streams the binary to devices.
 
-Design: [Cumulocity software hub: design](https://claude.ai/artifact/XkqMyiwMZtsCmksufgfc2q)
+Design and requirements live in [openspec/](openspec/) ([OpenSpec](https://github.com/Fission-AI/OpenSpec)):
+[architecture.md](openspec/architecture.md) for the overview, data model, milestones and open questions,
+`openspec/specs/` for requirements per capability, and `openspec/changes/` for open milestones.
+Run `openspec list` and `openspec validate --all` to check them.
 
 ## Status: milestones 1 to 3
 

@@ -1,0 +1,46 @@
+schema: spec-driven
+
+context: |
+  Cumulocity software hub: one multi-tenant Node/TypeScript microservice (microservice/) and a
+  Device Management UI plugin (ui/). Overview, data model, milestones and open questions are in
+  openspec/architecture.md; requirements per capability in openspec/specs/.
+  Constraints:
+  - No database: all hub state lives as fragments on standard inventory objects.
+  - The hub defines no roles. Writes in a tenant use the caller's own credentials; reads at a
+    catalog owner use the owner's service user, only after the hub has checked the offer.
+  - Binaries are never copied to subscribers; they stream through the hub from the owner.
+  - Enterprise mode must keep working without management access (public cloud instances).
+  - Code, API and UI are the same in both modes.
+  - The version in microservice/cumulocity.json, microservice/package.json and ui/package.json
+    changes together; a vX.Y.Z tag must match it.
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
