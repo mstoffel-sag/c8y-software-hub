@@ -35,6 +35,9 @@ In both modes:
 - Firmware patches are offered and imported with their base version.
 - Packages the owner withdraws stay in subscribers' repositories, marked "Withdrawn by owner"; devices can no
   longer download them through the hub.
+- Browse shows one row per package name, with one tag per software type (apk, apt, rpm). Tick rows to import
+  them in bulk (Pin or Follow) or to remove their imports.
+- Management > Software repository shows the same grouping for local items; Standard list switches back.
 - Milestones 4 and 5 are not yet verified end to end; their OpenSpec changes stay open until they are.
 
 ## Build

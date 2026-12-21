@@ -1,10 +1,11 @@
 import { Component, input } from '@angular/core';
 import { CoreModule } from '@c8y/ngx-components';
-import { PackageSummary } from './hub.service';
+import { GroupStatus } from './browse-groups';
 
-const LABELS: Record<PackageSummary['status'], [string, string]> = {
+const LABELS: Record<GroupStatus, [string, string]> = {
   not_imported: ['Not imported', 'tag--default'],
   imported: ['Imported', 'tag--success'],
+  partly_imported: ['Partly imported', 'tag--info'],
   update_available: ['Update available', 'tag--warning'],
 };
 
@@ -15,7 +16,7 @@ const LABELS: Record<PackageSummary['status'], [string, string]> = {
   template: `<span class="tag" [class]="cls()">{{ label() | translate }}</span>`,
 })
 export class StatusBadgeComponent {
-  status = input.required<PackageSummary['status']>();
+  status = input.required<GroupStatus>();
   label = () => LABELS[this.status()][0];
   cls = () => 'tag ' + LABELS[this.status()][1];
 }
