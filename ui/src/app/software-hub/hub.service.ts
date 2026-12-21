@@ -70,7 +70,10 @@ export interface Subtenant {
 
 export interface OwnerInfo {
   owner: boolean;
+  /** Catalogs of some owner are visible to this tenant. In platform mode an enterprise is owner and subscriber. */
+  subscriber?: boolean;
   tenant: string;
+  mode?: 'platform' | 'enterprise';
   subtenants?: Subtenant[];
 }
 

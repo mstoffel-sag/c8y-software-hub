@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import { HttpError } from "./c8y.js";
 import { streamBinary } from "./binaries.js";
-import { callerClient, callerContext, config, hostingTenant } from "./context.js";
+import { callerContext, config, hostingTenant, hubMode } from "./context.js";
 import * as hub from "./hub.js";
 import { normalizeIds } from "./model.js";
 
@@ -23,7 +23,7 @@ const h = (fn: Handler) => (req: Request, res: Response, next: NextFunction) =>
   }, next);
 
 app.get("/health", (_req, res) => {
-  res.json({ status: "UP", hostingTenant: hostingTenant(), mode: "enterprise" });
+  res.json({ status: "UP", hostingTenant: hostingTenant(), mode: hubMode() });
 });
 
 // Whether the caller owns catalogs, and the tenants it can offer them to
@@ -81,7 +81,7 @@ app.delete("/imports/:localId", h(async (req) => hub.deleteImport(await callerCo
 
 // Binary download for devices
 app.get("/binaries/:sourceVersionId", h(async (req, res) => {
-  await streamBinary(callerClient(req), String(req.params.sourceVersionId), res);
+  await streamBinary(await callerContext(req), String(req.params.sourceVersionId), res);
   return undefined;
 }));
 
@@ -96,5 +96,5 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
 });
 
 app.listen(config.port, () => {
-  console.log(`software-hub listening on ${config.port}, hosting tenant ${hostingTenant()} (enterprise mode)`);
+  console.log(`software-hub listening on ${config.port}, hosting tenant ${hostingTenant()} (${hubMode()} mode)`);
 });

@@ -6,16 +6,27 @@ hub, which streams the binary to devices.
 
 Design: [Cumulocity software hub: design](https://claude.ai/artifact/XkqMyiwMZtsCmksufgfc2q)
 
-## Status: milestones 1 and 2, enterprise mode
+## Status: milestones 1 to 3
 
-- The microservice runs in an enterprise tenant, which is the only catalog owner.
+The hub picks its mode from the tenant it is deployed in:
+
+- **Enterprise mode**, deployed in an enterprise tenant: that tenant is the only catalog owner and offers catalogs
+  to its subtenants. No management access needed.
+- **Platform mode**, deployed in `management`: management and every enterprise tenant (a tenant directly under
+  management with `allowCreateTenants`) own catalogs. A tenant sees management's catalogs offered to it and, if
+  it sits under an enterprise, that enterprise's catalogs, never another enterprise's. An enterprise both owns
+  catalogs and subscribes to management's. Platform mode is built but not yet tested on a live instance.
+
+In both modes:
+
 - Catalogs, catalog subscriptions, pinned and follow imports (also merged into an existing item), binary download.
 - UI plugin `software-hub-ui` for Device Management, under Management > Software hub:
   - Catalog owners get **My catalogs**: create, edit and delete catalogs, choose the subtenants they are
     offered to, publish packages, and see which tenants subscribed.
   - Subtenants get **Browse**, **Catalogs** and **Imported**. Imported items are labeled in the software
     and firmware repository.
-- No background sync for followed packages yet (milestone 4), no platform mode yet (milestone 3).
+- No background sync for followed packages yet (milestone 4). Packages imported from the hub can't be published
+  in a catalog yet (curation, milestone 5).
 
 ## Build
 
@@ -55,19 +66,37 @@ the standard inventory permissions apply.
 
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
-| GET | `/owner` | Any | Whether this tenant owns catalogs; for the owner, its subtenants with a `hubSubscribed` flag |
+| GET | `/owner` | Any | `mode`, whether this tenant owns catalogs (`owner`) and sees any (`subscriber`); for an owner, the tenants it can offer to, with a `hubSubscribed` flag |
 | GET | `/catalogs?scope=owned` | Owner | Catalogs this tenant owns, with `packageCount` and `subscribers` (tenant ids) |
 | POST | `/catalogs` | Owner | `{name, description, offeredTo: "all" \| [tenantIds]}` |
 | PATCH / DELETE | `/catalogs/{id}` | Owner | Change or delete a catalog |
 | PUT / DELETE | `/catalogs/{id}/packages/{itemId}` | Owner | Publish or withdraw a software/firmware item |
 | GET | `/catalogs?scope=offered` | Subtenant | Catalogs offered to this tenant, with a subscribed flag |
-| GET / POST | `/subscriptions` | Subtenant | `{catalogId}` |
+| GET / POST | `/subscriptions` | Subtenant | `{catalogId, ownerTenant}`; `ownerTenant` may be left out when only one owner is visible |
 | DELETE | `/subscriptions/{id}` | Subtenant | Unsubscribe (imports stay) |
 | GET | `/packages?catalog=&kind=&softwareType=&deviceType=&q=` | Subtenant | Packages in subscribed catalogs |
 | GET | `/packages/{ownerTenant}/{sourceId}` | Subtenant | Package detail with versions |
 | GET / POST | `/imports` | Subtenant | `{sourceId, catalogId?, mode: "pinned" \| "follow", versions: "all" \| [ids]}` |
 | GET / PATCH / DELETE | `/imports/{localId}` | Subtenant | `{mode?, addVersions?, removeVersions?}` |
-| GET | `/binaries/{sourceVersionId}` | Devices | Streams the binary if this tenant imported the version |
+| GET | `/binaries/{sourceVersionId}` | Devices | Streams the binary if this tenant imported the version and the owner still publishes it in a catalog offered to this tenant |
+
+### Why the hub requests `ROLE_TENANT_MANAGEMENT_READ`
+
+The application subscription decides which tenants can use the hub, but not which owner a tenant belongs to:
+the subscription list doesn't say who subscribed a tenant. To check that a caller sits under a catalog's owner,
+and to resolve `offeredTo: "all"`, the hub reads the tenant's `parent` from the tenant API. It also lists the
+owner's subtenants, with domain and company, for the picker in My catalogs.
+
+The role is read-only, and tenant reads are limited to a tenant's own subtree:
+
+| Service user in | What the role lets it read |
+| --- | --- |
+| Management (platform mode) | All tenants, which management can read anyway |
+| Enterprise tenant | Its own subtenants, which its admin can already see |
+| Basic tenant | Nothing, as it has no subtenants |
+
+`requiredRoles` gives the role to the hub's service user in every subscribed tenant, but only the hosting
+tenant's service user calls the tenant API (`/tenant/tenants` and `/tenant/tenants/{id}`).
 
 ## License
 

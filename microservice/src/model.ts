@@ -103,6 +103,42 @@ export interface TenantInfo {
   domain?: string;
   company?: string;
   parent?: string;
+  /** Set on enterprise tenants: they may create subtenants. */
+  allowCreateTenants?: boolean;
+}
+
+export type HubMode = "platform" | "enterprise";
+
+/** The hub runs in platform mode when it is hosted in the management tenant. */
+export function modeOf(hostingTenant: string): HubMode {
+  return hostingTenant === "management" ? "platform" : "enterprise";
+}
+
+/** Parent in the management tenant's view; a tenant listed without one sits directly under management. */
+function parentIn(table: Map<string, TenantInfo>, tenant: string, mgmt: string): string | undefined {
+  const t = table.get(tenant);
+  return t ? (t.parent ?? mgmt) : undefined;
+}
+
+/** Platform mode: an enterprise owner is a tenant directly under management that may create subtenants. */
+export function isEnterpriseOwner(table: Map<string, TenantInfo>, tenant: string, mgmt: string): boolean {
+  return tenant !== mgmt && parentIn(table, tenant, mgmt) === mgmt && table.get(tenant)?.allowCreateTenants === true;
+}
+
+/**
+ * Platform mode: owners whose catalogs `tenant` can see. Every tenant sees management's; a tenant under an
+ * enterprise owner also sees that enterprise's, never another enterprise's. Management sees none.
+ */
+export function platformOwnersFor(table: Map<string, TenantInfo>, tenant: string, mgmt: string): string[] {
+  if (tenant === mgmt) return [];
+  const parent = parentIn(table, tenant, mgmt);
+  if (parent === undefined) return [];
+  return parent !== mgmt && isEnterpriseOwner(table, parent, mgmt) ? [mgmt, parent] : [mgmt];
+}
+
+/** Platform mode: tenants an owner can offer catalogs to. Management: every tenant; an enterprise: its subtenants. */
+export function platformOfferable(table: Map<string, TenantInfo>, owner: string, mgmt: string): TenantInfo[] {
+  return [...table.values()].filter((t) => t.id !== owner && (owner === mgmt || parentIn(table, t.id, mgmt) === owner));
 }
 
 export interface Subtenant {
@@ -118,8 +154,11 @@ export interface Subtenant {
  * listed too, because the tenant API only returns a parent to the management tenant.
  */
 export function selectSubtenants(tenants: TenantInfo[], owner: string, hubTenants: string[]): Subtenant[] {
+  return toSubtenants(tenants.filter((t) => t.id !== owner && (!t.parent || t.parent === owner)), hubTenants);
+}
+
+export function toSubtenants(tenants: TenantInfo[], hubTenants: string[]): Subtenant[] {
   return tenants
-    .filter((t) => t.id !== owner && (!t.parent || t.parent === owner))
     .map((t) => ({ id: t.id, domain: t.domain, company: t.company, hubSubscribed: hubTenants.includes(t.id) }))
     .sort((a, b) => (a.domain ?? a.id).localeCompare(b.domain ?? b.id));
 }

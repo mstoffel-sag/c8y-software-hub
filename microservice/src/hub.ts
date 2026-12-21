@@ -1,17 +1,25 @@
 // Hub logic: catalogs (owner side), subscriptions, packages and imports (subscriber side).
 
 import { C8yClient, HttpError, type ManagedObject } from "./c8y.js";
-import { type CallerContext, hostingTenant, parentTenant, serviceClient, subscribedTenants } from "./context.js";
+import {
+  type CallerContext,
+  hubMode,
+  isCatalogOwner,
+  offerableTenants,
+  ownersFor,
+  serviceClient,
+  subscribedTenants,
+} from "./context.js";
 import {
   CATALOG_TYPE,
   KINDS,
   PUBLISHED,
   SOURCE,
   SUBSCRIPTION_TYPE,
+  type HubMode,
   type Kind,
   type OfferedTo,
   type Subtenant,
-  type TenantInfo,
   addSubscribers,
   classifyUrl,
   copyItemFields,
@@ -22,7 +30,6 @@ import {
   latestVersion,
   localUrl,
   parseOfferedTo,
-  selectSubtenants,
 } from "./model.js";
 
 // ---------- shapes returned by the API ----------
@@ -56,10 +63,10 @@ function badRequest(msg: string): never {
 
 // ---------- owner side ----------
 
-/** Milestone 1 runs in enterprise mode: the hosting tenant is the only catalog owner. */
-function requireOwner(ctx: CallerContext) {
-  if (ctx.tenant !== hostingTenant()) {
-    throw new HttpError(403, `Only the hosting tenant ${hostingTenant()} can manage catalogs`);
+/** Catalog owners: the hosting tenant, and in platform mode also enterprise tenants. */
+async function requireOwner(ctx: CallerContext) {
+  if (!(await isCatalogOwner(ctx.tenant))) {
+    throw new HttpError(403, `Tenant ${ctx.tenant} does not own catalogs`);
   }
 }
 
@@ -70,21 +77,20 @@ async function publishedItems(client: C8yClient): Promise<ManagedObject[]> {
 
 export interface OwnerInfo {
   owner: boolean;
+  /** Whether catalogs of some owner are visible to this tenant. In platform mode an enterprise is both. */
+  subscriber: boolean;
   tenant: string;
-  mode: "enterprise";
+  mode: HubMode;
   /** Tenants a catalog can be offered to; hubSubscribed says whether they can use the hub yet. */
   subtenants?: Subtenant[];
 }
 
 /** Whether the caller's tenant owns catalogs and, if so, which tenants it can offer them to. */
 export async function ownerInfo(ctx: CallerContext): Promise<OwnerInfo> {
-  if (ctx.tenant !== hostingTenant()) return { owner: false, tenant: ctx.tenant, mode: "enterprise" };
-  const svc = await serviceClient(ctx.tenant);
-  const [res, subscribed] = await Promise.all([
-    svc.get<{ tenants: TenantInfo[] }>("/tenant/tenants?pageSize=2000"),
-    subscribedTenants(),
-  ]);
-  return { owner: true, tenant: ctx.tenant, mode: "enterprise", subtenants: selectSubtenants(res.tenants, ctx.tenant, subscribed) };
+  const [owner, owners] = await Promise.all([isCatalogOwner(ctx.tenant), ownersFor(ctx.tenant)]);
+  const info: OwnerInfo = { owner, subscriber: owners.length > 0, tenant: ctx.tenant, mode: hubMode() };
+  if (owner) info.subtenants = await offerableTenants(ctx.tenant);
+  return info;
 }
 
 /** catalog id -> tenants subscribed to it, read from each subtenant the hub runs in. */
@@ -94,7 +100,7 @@ async function catalogSubscribers(owner: string): Promise<Map<string, string[]>>
   await Promise.all(
     tenants.map(async (tenant) => {
       try {
-        if ((await parentTenant(owner, tenant)) !== owner) return;
+        if (!(await ownersFor(tenant)).includes(owner)) return;
         addSubscribers(out, tenant, await (await serviceClient(tenant)).listMos({ type: SUBSCRIPTION_TYPE }), owner);
       } catch (e) {
         console.warn(`Could not read catalog subscriptions of ${tenant}:`, (e as Error).message);
@@ -105,7 +111,7 @@ async function catalogSubscribers(owner: string): Promise<Map<string, string[]>>
 }
 
 export async function listOwnedCatalogs(ctx: CallerContext): Promise<Catalog[]> {
-  requireOwner(ctx);
+  await requireOwner(ctx);
   const [mos, items, subscribers] = await Promise.all([
     ctx.client.listMos({ type: CATALOG_TYPE }),
     publishedItems(ctx.client),
@@ -119,7 +125,7 @@ export async function listOwnedCatalogs(ctx: CallerContext): Promise<Catalog[]> 
 }
 
 export async function createCatalog(ctx: CallerContext, body: any): Promise<Catalog> {
-  requireOwner(ctx);
+  await requireOwner(ctx);
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   if (!name) badRequest("name is required");
   let offeredTo: OfferedTo;
@@ -145,7 +151,7 @@ async function getOwnCatalog(client: C8yClient, id: string): Promise<ManagedObje
 }
 
 export async function updateCatalog(ctx: CallerContext, id: string, body: any): Promise<Catalog> {
-  requireOwner(ctx);
+  await requireOwner(ctx);
   const mo = await getOwnCatalog(ctx.client, id);
   const update: Record<string, unknown> = {};
   if (typeof body?.name === "string" && body.name.trim()) update.name = body.name.trim();
@@ -161,7 +167,7 @@ export async function updateCatalog(ctx: CallerContext, id: string, body: any): 
 }
 
 export async function deleteCatalog(ctx: CallerContext, id: string): Promise<void> {
-  requireOwner(ctx);
+  await requireOwner(ctx);
   await getOwnCatalog(ctx.client, id);
   for (const item of await publishedItems(ctx.client)) {
     const catalogs: string[] = item[PUBLISHED]?.catalogs ?? [];
@@ -175,11 +181,13 @@ async function setPublished(client: C8yClient, itemId: string, catalogs: string[
 }
 
 export async function publishPackage(ctx: CallerContext, catalogId: string, itemId: string, publish: boolean) {
-  requireOwner(ctx);
+  await requireOwner(ctx);
   await getOwnCatalog(ctx.client, catalogId);
   if (!isId(itemId)) badRequest("invalid package id");
   const item = await ctx.client.getMo(itemId);
   if (!kindOfItem(item)) badRequest(`${itemId} is not a software or firmware item`);
+  // Republishing an imported package (curation) needs the binary to resolve through two owners: milestone 5.
+  if (publish && item[SOURCE]) badRequest(`${itemId} was imported from the hub and can't be published in a catalog yet`);
   const catalogs: string[] = item[PUBLISHED]?.catalogs ?? [];
   const next = publish ? [...new Set([...catalogs, catalogId])] : catalogs.filter((c) => c !== catalogId);
   await setPublished(ctx.client, itemId, next);
@@ -188,21 +196,28 @@ export async function publishPackage(ctx: CallerContext, catalogId: string, item
 
 // ---------- offers and subscriptions (subscriber side) ----------
 
-/** Whether `tenant` may see the owner's catalogs at all: in enterprise mode, only the owner's subtenants. */
-async function canSubscribeTo(owner: string, tenant: string): Promise<boolean> {
-  if (tenant === owner) return false;
-  return (await parentTenant(owner, tenant)) === owner;
-}
-
-async function offeredCatalogs(tenant: string): Promise<Catalog[]> {
-  const owner = hostingTenant();
-  if (!(await canSubscribeTo(owner, tenant))) return [];
+/** Catalogs of one owner offered to `tenant`, read with the owner's service user. */
+async function ownerOffers(owner: string, tenant: string): Promise<Catalog[]> {
   const svc = await serviceClient(owner);
   const [mos, items] = await Promise.all([svc.listMos({ type: CATALOG_TYPE }), publishedItems(svc)]);
   return mos
     .map((mo) => toCatalog(mo, owner))
     .filter((c) => isOffered(c.offeredTo, tenant))
     .map((c) => ({ ...c, packageCount: items.filter((i) => (i[PUBLISHED]?.catalogs ?? []).includes(c.id)).length }));
+}
+
+/** Catalogs offered to `tenant` by every owner it can see (management and its enterprise, or its enterprise). */
+async function offeredCatalogs(tenant: string): Promise<Catalog[]> {
+  const owners = await ownersFor(tenant);
+  return (await Promise.all(owners.map((o) => ownerOffers(o, tenant)))).flat();
+}
+
+/** The owner a request means: as given, or the only owner this tenant can see. */
+async function resolveOwner(ctx: CallerContext, given: unknown): Promise<string> {
+  if (typeof given === "string" && given) return given;
+  const owners = await ownersFor(ctx.tenant);
+  if (owners.length === 1) return owners[0];
+  badRequest(owners.length ? "ownerTenant is required" : `No catalogs are offered to tenant ${ctx.tenant}`);
 }
 
 async function subscriptionMos(ctx: CallerContext) {
@@ -223,8 +238,8 @@ export async function listSubscriptions(ctx: CallerContext) {
 
 export async function subscribe(ctx: CallerContext, body: any) {
   const catalogId = body?.catalogId;
-  const ownerTenant = body?.ownerTenant ?? hostingTenant();
   if (!isId(catalogId)) badRequest("catalogId is required");
+  const ownerTenant = await resolveOwner(ctx, body?.ownerTenant);
   const catalog = (await offeredCatalogs(ctx.tenant)).find((c) => c.id === catalogId && c.ownerTenant === ownerTenant);
   if (!catalog) throw new HttpError(404, `Catalog ${catalogId} is not offered to tenant ${ctx.tenant}`);
   const existing = (await subscriptionMos(ctx)).find(
@@ -256,14 +271,20 @@ interface Access {
   catalogs: Map<string, Catalog>;
 }
 
-async function subscribedAccess(ctx: CallerContext): Promise<Access> {
-  const owner = hostingTenant();
+/** Per owner: the catalogs this tenant subscribed to that are still offered. Owners with none are left out. */
+async function subscribedAccess(ctx: CallerContext): Promise<Map<string, Access>> {
   const [offered, subs] = await Promise.all([offeredCatalogs(ctx.tenant), subscriptionMos(ctx)]);
-  const subscribed = new Set(
-    subs.filter((s) => s[SUBSCRIPTION_TYPE]?.ownerTenant === owner).map((s) => String(s[SUBSCRIPTION_TYPE]?.catalogId)),
-  );
-  const catalogs = new Map(offered.filter((c) => subscribed.has(c.id)).map((c) => [c.id, c]));
-  return { owner, svc: await serviceClient(owner), catalogs };
+  const subscribed = new Set(subs.map((s) => `${s[SUBSCRIPTION_TYPE]?.ownerTenant}:${s[SUBSCRIPTION_TYPE]?.catalogId}`));
+  const out = new Map<string, Access>();
+  for (const c of offered.filter((c) => subscribed.has(`${c.ownerTenant}:${c.id}`))) {
+    let access = out.get(c.ownerTenant);
+    if (!access) {
+      access = { owner: c.ownerTenant, svc: await serviceClient(c.ownerTenant), catalogs: new Map() };
+      out.set(c.ownerTenant, access);
+    }
+    access.catalogs.set(c.id, c);
+  }
+  return out;
 }
 
 function visibleCatalogs(item: ManagedObject, access: Access): Catalog[] {
@@ -308,8 +329,13 @@ function status(imp: LocalImport | undefined, sourceVersionIds: string[]) {
 }
 
 export async function listPackages(ctx: CallerContext, q: Record<string, unknown>) {
-  const access = await subscribedAccess(ctx);
-  const [items, imports] = await Promise.all([publishedItems(access.svc), localImports(ctx)]);
+  const [accesses, imports] = await Promise.all([subscribedAccess(ctx), localImports(ctx)]);
+  const perOwner = await Promise.all([...accesses.values()].map((a) => ownerPackages(a, imports, q)));
+  return perOwner.flat();
+}
+
+async function ownerPackages(access: Access, imports: Map<string, LocalImport>, q: Record<string, unknown>) {
+  const items = await publishedItems(access.svc);
   const text = typeof q.q === "string" ? q.q.toLowerCase() : "";
   const filtered = items.filter((item) => {
     const cats = visibleCatalogs(item, access);
@@ -346,8 +372,8 @@ export async function listPackages(ctx: CallerContext, q: Record<string, unknown
 
 async function accessiblePackage(ctx: CallerContext, ownerTenant: string, sourceId: string) {
   if (!isId(sourceId)) badRequest("invalid package id");
-  const access = await subscribedAccess(ctx);
-  if (ownerTenant !== access.owner) throw new HttpError(404, `No subscribed catalogs from tenant ${ownerTenant}`);
+  const access = (await subscribedAccess(ctx)).get(ownerTenant);
+  if (!access) throw new HttpError(404, `No subscribed catalogs from tenant ${ownerTenant}`);
   let item: ManagedObject;
   try {
     item = await access.svc.getMo(sourceId);
@@ -417,7 +443,7 @@ async function createLocalVersions(
 }
 
 export async function importPackage(ctx: CallerContext, body: any) {
-  const ownerTenant = body?.ownerTenant ?? hostingTenant();
+  const ownerTenant = await resolveOwner(ctx, body?.ownerTenant);
   const mode = body?.mode ?? "pinned";
   if (mode !== "pinned" && mode !== "follow") badRequest('mode must be "pinned" or "follow"');
   const { access, item, kind, catalogs, versions } = await accessiblePackage(ctx, ownerTenant, String(body?.sourceId));

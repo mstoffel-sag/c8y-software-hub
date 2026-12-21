@@ -6,8 +6,9 @@ import { HubService } from './hub.service';
 export const HUB_ROOT = 'software-hub';
 
 /**
- * Tabs of the Software hub view. A catalog owner gets My catalogs; a subscriber gets Browse,
- * Catalogs and Imported. In enterprise mode a tenant is one or the other, never both.
+ * Tabs of the Software hub view. A catalog owner gets My catalogs; a subscriber gets Browse, Catalogs and
+ * Imported. In platform mode an enterprise tenant is both. Older hubs don't send `subscriber`, so it
+ * defaults to "not an owner".
  */
 @Injectable()
 export class SoftwareHubTabFactory implements TabFactory {
@@ -16,14 +17,17 @@ export class SoftwareHubTabFactory implements TabFactory {
 
   async get(): Promise<Tab[]> {
     if (!this.router.url.startsWith(`/${HUB_ROOT}/`)) return [];
-    if ((await this.hub.owner()).owner) {
-      return [{ path: `${HUB_ROOT}/my-catalogs`, label: gettext('My catalogs'), icon: 'book', priority: 40 }] as Tab[];
+    const info = await this.hub.owner();
+    const tabs: Tab[] = [];
+    if (info.owner) tabs.push({ path: `${HUB_ROOT}/my-catalogs`, label: gettext('My catalogs'), icon: 'book', priority: 40 } as Tab);
+    if (info.subscriber ?? !info.owner) {
+      tabs.push(
+        { path: `${HUB_ROOT}/browse`, label: gettext('Browse'), icon: 'search', priority: 30 } as Tab,
+        { path: `${HUB_ROOT}/catalogs`, label: gettext('Catalogs'), icon: 'book', priority: 20 } as Tab,
+        { path: `${HUB_ROOT}/imported`, label: gettext('Imported'), icon: 'download', priority: 10 } as Tab,
+      );
     }
-    return [
-      { path: `${HUB_ROOT}/browse`, label: gettext('Browse'), icon: 'search', priority: 30 },
-      { path: `${HUB_ROOT}/catalogs`, label: gettext('Catalogs'), icon: 'book', priority: 20 },
-      { path: `${HUB_ROOT}/imported`, label: gettext('Imported'), icon: 'download', priority: 10 },
-    ] as Tab[];
+    return tabs;
   }
 }
 

@@ -10,6 +10,11 @@ import {
   addSubscribers,
   parseOfferedTo,
   selectSubtenants,
+  isEnterpriseOwner,
+  modeOf,
+  platformOfferable,
+  platformOwnersFor,
+  type TenantInfo,
 } from "../src/model.js";
 
 describe("classifyUrl", () => {
@@ -142,5 +147,49 @@ describe("addSubscribers", () => {
   it("accepts numeric catalog ids and counts a tenant once per catalog", () => {
     const map = addSubscribers(new Map(), "t2", [sub("t1", 100), sub("t1", "100")], "t1");
     expect(Object.fromEntries(map)).toEqual({ "100": ["t2"] });
+  });
+});
+
+describe("platform mode hierarchy", () => {
+  // management ─┬─ entA (enterprise) ─┬─ a1
+  //             │                     └─ a2
+  //             ├─ entB (enterprise) ── b1
+  //             ├─ basic (no parent listed: directly under management)
+  //             └─ noEnt (may not create tenants) ── n1
+  const tenants: TenantInfo[] = [
+    { id: "entA", parent: "management", allowCreateTenants: true },
+    { id: "a1", parent: "entA" },
+    { id: "a2", parent: "entA" },
+    { id: "entB", parent: "management", allowCreateTenants: true },
+    { id: "b1", parent: "entB" },
+    { id: "basic" },
+    { id: "noEnt", parent: "management", allowCreateTenants: false },
+    { id: "n1", parent: "noEnt" },
+  ];
+  const table = new Map(tenants.map((t) => [t.id, t]));
+
+  it("detects the mode from the hosting tenant", () => {
+    expect(modeOf("management")).toBe("platform");
+    expect(modeOf("t12345")).toBe("enterprise");
+  });
+  it("treats tenants under management that may create tenants as enterprise owners", () => {
+    expect(isEnterpriseOwner(table, "entA", "management")).toBe(true);
+    expect(isEnterpriseOwner(table, "noEnt", "management")).toBe(false);
+    expect(isEnterpriseOwner(table, "a1", "management")).toBe(false);
+    expect(isEnterpriseOwner(table, "management", "management")).toBe(false);
+  });
+  it("shows management and the own enterprise, never another enterprise", () => {
+    expect(platformOwnersFor(table, "a1", "management")).toEqual(["management", "entA"]);
+    expect(platformOwnersFor(table, "b1", "management")).toEqual(["management", "entB"]);
+    expect(platformOwnersFor(table, "entA", "management")).toEqual(["management"]);
+    expect(platformOwnersFor(table, "basic", "management")).toEqual(["management"]);
+    expect(platformOwnersFor(table, "n1", "management")).toEqual(["management"]);
+    expect(platformOwnersFor(table, "management", "management")).toEqual([]);
+    expect(platformOwnersFor(table, "unknown", "management")).toEqual([]);
+  });
+  it("lets management offer to every tenant and an enterprise only to its subtenants", () => {
+    expect(platformOfferable(table, "management", "management").map((t) => t.id)).toEqual(tenants.map((t) => t.id));
+    expect(platformOfferable(table, "entA", "management").map((t) => t.id)).toEqual(["a1", "a2"]);
+    expect(platformOfferable(table, "a1", "management")).toEqual([]);
   });
 });

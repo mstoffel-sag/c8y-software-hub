@@ -51,12 +51,12 @@ interface Draft {
               <label class="c8y-radio">
                 <input type="radio" name="offer" [value]="true" [(ngModel)]="d.offerAll" />
                 <span></span>
-                <span>{{ 'All subtenants' | translate }}</span>
+                <span>{{ (platformHost() ? 'All tenants' : 'All subtenants') | translate }}</span>
               </label>
               <label class="c8y-radio">
                 <input type="radio" name="offer" [value]="false" [(ngModel)]="d.offerAll" />
                 <span></span>
-                <span>{{ 'Selected subtenants' | translate }}</span>
+                <span>{{ (platformHost() ? 'Selected tenants' : 'Selected subtenants') | translate }}</span>
               </label>
               @if (!d.offerAll) {
                 <div class="m-t-8 hub-tenant-list">
@@ -127,7 +127,7 @@ interface Draft {
                 </td>
                 <td>
                   @if (c.offeredTo === 'all') {
-                    {{ 'All subtenants' | translate }}
+                    {{ (platformHost() ? 'All tenants' : 'All subtenants') | translate }}
                   } @else {
                     <span [title]="tenantNames(c.offeredTo)">{{ countText(c.offeredTo.length, 'tenant') }}</span>
                   }
@@ -160,6 +160,8 @@ export class MyCatalogsComponent implements OnInit {
   readonly root = HUB_ROOT;
   catalogs = signal<OwnedCatalog[]>([]);
   subtenants = signal<Subtenant[]>([]);
+  /** The management tenant in platform mode: its catalogs can be offered to every tenant on the instance. */
+  platformHost = signal(false);
   loading = signal(true);
   saving = signal(false);
   draft = signal<Draft | null>(null);
@@ -174,6 +176,7 @@ export class MyCatalogsComponent implements OnInit {
       const [catalogs, info] = await Promise.all([this.hub.ownedCatalogs(), this.hub.owner()]);
       this.catalogs.set(catalogs.sort((a, b) => a.name.localeCompare(b.name)));
       this.subtenants.set(info.subtenants ?? []);
+      this.platformHost.set(info.mode === 'platform' && info.tenant === 'management');
     } catch (e) {
       this.alert.addServerFailure(e);
     } finally {

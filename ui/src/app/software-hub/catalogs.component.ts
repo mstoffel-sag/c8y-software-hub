@@ -33,7 +33,7 @@ import { Catalog, HubService } from './hub.service';
             </tr>
           </thead>
           <tbody>
-            @for (c of catalogs(); track c.id) {
+            @for (c of catalogs(); track c.ownerTenant + c.id) {
               <tr>
                 <td>
                   <strong>{{ c.name }}</strong>

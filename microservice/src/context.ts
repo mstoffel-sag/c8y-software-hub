@@ -2,6 +2,17 @@
 
 import type { Request } from "express";
 import { C8yClient, HttpError, basicAuth } from "./c8y.js";
+import {
+  type HubMode,
+  type TenantInfo,
+  isEnterpriseOwner,
+  modeOf,
+  platformOfferable,
+  platformOwnersFor,
+  selectSubtenants,
+  toSubtenants,
+  type Subtenant,
+} from "./model.js";
 
 export const config = {
   baseUrl: process.env.C8Y_BASEURL ?? "",
@@ -13,11 +24,15 @@ export const config = {
 };
 
 /**
- * The tenant the hub is deployed in. In enterprise mode (milestone 1) it is the only catalog owner.
- * Platform mode (hosted in "management", several owners) comes in milestone 3.
+ * The tenant the hub is deployed in. In enterprise mode it is the only catalog owner. In platform mode it is
+ * the management tenant, and enterprise tenants own catalogs too.
  */
 export function hostingTenant() {
   return config.bootstrapTenant;
+}
+
+export function hubMode(): HubMode {
+  return modeOf(hostingTenant());
 }
 
 interface ServiceUser {
@@ -108,4 +123,54 @@ export async function parentTenant(owner: string, tenant: string): Promise<strin
   }
   parentCache.set(key, { at: Date.now(), parent });
   return parent;
+}
+
+// ---------- tenant hierarchy ----------
+
+let tableCache: { at: number; table: Map<string, TenantInfo> } | undefined;
+
+/** Platform mode: every tenant on the instance with its parent, read with the management service user. */
+async function tenantTable(): Promise<Map<string, TenantInfo>> {
+  if (tableCache && Date.now() - tableCache.at < 300_000) return tableCache.table;
+  const svc = await serviceClient(hostingTenant());
+  const table = new Map<string, TenantInfo>();
+  for (let page = 1; page < 100; page++) {
+    const res = await svc.get<{ tenants: TenantInfo[] }>(`/tenant/tenants?pageSize=2000&currentPage=${page}`);
+    for (const t of res.tenants) table.set(t.id, t);
+    if (res.tenants.length < 2000) break;
+  }
+  tableCache = { at: Date.now(), table };
+  return table;
+}
+
+/** Whether `tenant` owns catalogs: the hosting tenant, and in platform mode also enterprise tenants. */
+export async function isCatalogOwner(tenant: string): Promise<boolean> {
+  if (tenant === hostingTenant()) return true;
+  if (hubMode() === "enterprise") return false;
+  return isEnterpriseOwner(await tenantTable(), tenant, hostingTenant());
+}
+
+/** Owners whose catalogs `tenant` can see, limited to tenants the hub runs in (it reads catalogs there). */
+export async function ownersFor(tenant: string): Promise<string[]> {
+  const host = hostingTenant();
+  let owners: string[];
+  if (hubMode() === "platform") {
+    owners = platformOwnersFor(await tenantTable(), tenant, host);
+  } else {
+    owners = tenant !== host && (await parentTenant(host, tenant)) === host ? [host] : [];
+  }
+  if (!owners.length) return owners;
+  const running = new Set(await subscribedTenants());
+  return owners.filter((o) => running.has(o));
+}
+
+/** Tenants `owner` can offer catalogs to, with whether the hub runs in each. */
+export async function offerableTenants(owner: string): Promise<Subtenant[]> {
+  const subscribed = await subscribedTenants();
+  if (hubMode() === "platform") {
+    return toSubtenants(platformOfferable(await tenantTable(), owner, hostingTenant()), subscribed);
+  }
+  const svc = await serviceClient(owner);
+  const res = await svc.get<{ tenants: TenantInfo[] }>("/tenant/tenants?pageSize=2000");
+  return selectSubtenants(res.tenants, owner, subscribed);
 }
