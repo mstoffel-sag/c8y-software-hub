@@ -47,6 +47,11 @@ import { versionsText } from './text';
                     {{ i.kind | translate }}
                     @if (i.merged) { · {{ 'merged into local item' | translate }} }
                   </div>
+                  @if (i.deprecated) {
+                    <span class="tag tag--danger" [title]="'The owner withdrew or deleted this package. Devices can no longer download it through the hub.' | translate">
+                      {{ 'Withdrawn by owner' | translate }}
+                    </span>
+                  }
                 </td>
                 <td>{{ versionList(i) }}</td>
                 <td>{{ (i.mode === 'follow' ? 'Follow' : 'Pinned') | translate }}</td>
@@ -61,6 +66,9 @@ import { versionsText } from './text';
                 </td>
                 <td>{{ i.lastSync | date: 'medium' }}</td>
                 <td class="text-right text-nowrap p-r-16">
+                  @if (i.mode === 'follow' && !i.deprecated) {
+                    <button class="btn btn-default btn-sm m-r-4" type="button" [disabled]="busy() === i.localId" (click)="sync(i)">{{ 'Sync now' | translate }}</button>
+                  }
                   <a class="btn btn-default btn-sm" [routerLink]="['/', i.kind, i.localId]">{{ 'Open in repository' | translate }}</a>
                   <button class="btn btn-danger btn-sm m-l-4" type="button" [disabled]="busy() === i.localId" (click)="remove(i)">{{ 'Remove' | translate }}</button>
                 </td>
@@ -100,6 +108,19 @@ export class ImportedComponent implements OnInit {
       .map((v) => v.version)
       .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
       .join(', ');
+  }
+
+  async sync(i: ImportInfo) {
+    this.busy.set(i.localId);
+    try {
+      const r = await this.hub.syncImport(i.localId);
+      this.alert.success(r.added.length ? `${i.name}: added ${r.added.join(', ')}.` : `${i.name} is up to date.`);
+      await this.load();
+    } catch (e) {
+      this.alert.addServerFailure(e);
+    } finally {
+      this.busy.set(null);
+    }
   }
 
   async remove(i: ImportInfo) {

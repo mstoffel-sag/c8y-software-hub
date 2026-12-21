@@ -20,9 +20,53 @@ export function kindOfItem(mo: ManagedObject): Kind | undefined {
   return undefined;
 }
 
-/** Base versions only: firmware patches (c8y_Patch) are out of scope for milestone 1. */
+/** Base versions only (no firmware patch). */
 export function isBaseVersion(mo: ManagedObject, kind: Kind): boolean {
   return mo.type === KINDS[kind].versionType && !mo.c8y_Patch;
+}
+
+/** Versions the hub offers: base versions, and for firmware also patches (c8y_Patch). */
+export function isOfferedVersion(mo: ManagedObject, kind: Kind): boolean {
+  return mo.type === KINDS[kind].versionType && (kind === "firmware" || !mo.c8y_Patch);
+}
+
+/** The base version a firmware patch depends on, or undefined for a base version. */
+export function patchOf(mo: ManagedObject): string | undefined {
+  const dep = mo.c8y_Patch?.dependency;
+  return typeof dep === "string" && dep ? dep : undefined;
+}
+
+/** Source version ids recorded as removed on purpose in an import's c8y_SoftwareHubSource. */
+export function excludedVersions(item: ManagedObject): Set<string> {
+  return new Set((item[SOURCE]?.excluded ?? []).map(String));
+}
+
+/** Source versions not imported yet and not removed on purpose: what an update or follow would add. */
+export function missing(sourceVersionIds: string[], imported: Set<string>, excluded: Set<string>): string[] {
+  return sourceVersionIds.filter((id) => !imported.has(id) && !excluded.has(id));
+}
+
+export interface SourceVersion {
+  id: string;
+  version: string;
+  url: unknown;
+  /** Set on firmware patches: the base version they depend on. */
+  patchOf?: string;
+}
+
+/**
+ * Adds to the chosen version ids the base version of every chosen patch, unless the tenant already
+ * has a local version with that version number. A patch can't install without its base.
+ */
+export function withPatchBases(chosen: string[], available: SourceVersion[], localVersions: Set<string>): string[] {
+  const out = new Set(chosen);
+  for (const id of chosen) {
+    const dep = available.find((v) => v.id === id)?.patchOf;
+    if (!dep || localVersions.has(dep)) continue;
+    const base = available.find((v) => !v.patchOf && v.version === dep);
+    if (base) out.add(base.id);
+  }
+  return [...out];
 }
 
 export type OfferedTo = "all" | string[];
@@ -42,21 +86,28 @@ export function isOffered(offeredTo: OfferedTo | undefined, tenant: string): boo
 
 export type BinaryRef =
   | { kind: "platform"; binaryId: string }
+  /** The owner imported this version itself (a curated package): its binary is behind the owner's hub. */
+  | { kind: "hub"; sourceVersionId: string }
   | { kind: "external"; url: string }
   | { kind: "provided" };
 
-/** Where a version's binary lives: uploaded to the owner tenant, at an external URL, or resolved by the device. */
+/**
+ * Where a version's binary lives: uploaded to the owner tenant, behind the owner's own hub endpoint
+ * (curated packages), at an external URL, or resolved by the device.
+ */
 export function classifyUrl(url: unknown): BinaryRef {
   if (typeof url !== "string" || url.trim() === "") return { kind: "provided" };
   const m = url.match(/^(?:https?:\/\/[^/]+)?\/inventory\/binaries\/(\d+)(?:[/?#]|$)/);
   if (m) return { kind: "platform", binaryId: m[1] };
+  const h = url.match(/^https?:\/\/[^/]+\/service\/software-hub\/binaries\/(\d+)$/);
+  if (h) return { kind: "hub", sourceVersionId: h[1] };
   return { kind: "external", url };
 }
 
-/** URL stored in a subscriber's version: uploaded binaries go through the hub, others are copied as is. */
+/** URL stored in a subscriber's version: binaries in the platform go through the hub, others are copied as is. */
 export function localUrl(sourceUrl: unknown, subscriberDomain: string, sourceVersionId: string): string {
   const ref = classifyUrl(sourceUrl);
-  if (ref.kind === "platform") return `https://${subscriberDomain}/service/software-hub/binaries/${sourceVersionId}`;
+  if (ref.kind === "platform" || ref.kind === "hub") return `https://${subscriberDomain}/service/software-hub/binaries/${sourceVersionId}`;
   if (ref.kind === "external") return ref.url;
   return "";
 }

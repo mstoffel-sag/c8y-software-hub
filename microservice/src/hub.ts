@@ -3,6 +3,7 @@
 import { C8yClient, HttpError, type ManagedObject } from "./c8y.js";
 import {
   type CallerContext,
+  hostingTenant,
   hubMode,
   isCatalogOwner,
   offerableTenants,
@@ -23,13 +24,18 @@ import {
   addSubscribers,
   classifyUrl,
   copyItemFields,
-  isBaseVersion,
+  isOfferedVersion,
   isId,
   isOffered,
   kindOfItem,
   latestVersion,
   localUrl,
   parseOfferedTo,
+  patchOf,
+  excludedVersions,
+  missing,
+  type SourceVersion,
+  withPatchBases,
 } from "./model.js";
 
 // ---------- shapes returned by the API ----------
@@ -186,12 +192,37 @@ export async function publishPackage(ctx: CallerContext, catalogId: string, item
   if (!isId(itemId)) badRequest("invalid package id");
   const item = await ctx.client.getMo(itemId);
   if (!kindOfItem(item)) badRequest(`${itemId} is not a software or firmware item`);
-  // Republishing an imported package (curation) needs the binary to resolve through two owners: milestone 5.
-  if (publish && item[SOURCE]) badRequest(`${itemId} was imported from the hub and can't be published in a catalog yet`);
+  if (publish && item[SOURCE]) await requireCuratable(ctx, item);
   const catalogs: string[] = item[PUBLISHED]?.catalogs ?? [];
   const next = publish ? [...new Set([...catalogs, catalogId])] : catalogs.filter((c) => c !== catalogId);
   await setPublished(ctx.client, itemId, next);
   return { catalogId, sourceId: itemId, published: publish };
+}
+
+/**
+ * Curation: in platform mode an enterprise may publish a package it imported from management, if management
+ * publishes it in a catalog offered to all tenants. A catalog offered to listed tenants stays with them.
+ */
+async function requireCuratable(ctx: CallerContext, item: ManagedObject) {
+  const mgmt = hostingTenant();
+  if (hubMode() !== "platform" || ctx.tenant === mgmt) {
+    badRequest(`${item.id} was imported from the hub; only enterprise tenants in platform mode can publish imported packages`);
+  }
+  const src = item[SOURCE];
+  if (src.ownerTenant !== mgmt) badRequest(`${item.id} was not imported from a management catalog`);
+  const svc = await serviceClient(mgmt);
+  let source: ManagedObject;
+  try {
+    source = await svc.getMo(String(src.sourceId));
+  } catch {
+    badRequest(`The management package behind ${item.id} no longer exists`);
+  }
+  const open = new Set(
+    (await svc.listMos({ type: CATALOG_TYPE })).filter((c) => (c[CATALOG_TYPE]?.offeredTo ?? "all") === "all").map((c) => c.id),
+  );
+  if (!(source[PUBLISHED]?.catalogs ?? []).some((id: string) => open.has(String(id)))) {
+    badRequest(`${item.id} comes from a management catalog offered to listed tenants only, so it can't be curated`);
+  }
 }
 
 // ---------- offers and subscriptions (subscriber side) ----------
@@ -291,14 +322,14 @@ function visibleCatalogs(item: ManagedObject, access: Access): Catalog[] {
   return (item[PUBLISHED]?.catalogs ?? []).map((id: string) => access.catalogs.get(id)).filter(Boolean) as Catalog[];
 }
 
-interface LocalImport {
+export interface LocalImport {
   item: ManagedObject;
   /** source version id -> local version */
   versions: Map<string, ManagedObject>;
 }
 
 /** The caller's imported items and versions, keyed by owner tenant and source item id. */
-async function localImports(ctx: CallerContext): Promise<Map<string, LocalImport>> {
+export async function localImports(ctx: CallerContext): Promise<Map<string, LocalImport>> {
   const mos = await ctx.client.listMos({ fragmentType: SOURCE });
   const out = new Map<string, LocalImport>();
   for (const mo of mos.filter((m) => kindOfItem(m))) {
@@ -311,21 +342,36 @@ async function localImports(ctx: CallerContext): Promise<Map<string, LocalImport
   return out;
 }
 
-function sourceVersions(versions: ManagedObject[], kind: Kind) {
+/** Offered versions of an item at the owner: base versions, and for firmware also patches. */
+function sourceVersions(versions: ManagedObject[], kind: Kind): SourceVersion[] {
   return versions
-    .filter((v) => isBaseVersion(v, kind))
-    .map((v) => ({ id: v.id, version: String(v[KINDS[kind].fragment]?.version ?? ""), url: v[KINDS[kind].fragment]?.url }));
+    .filter((v) => isOfferedVersion(v, kind))
+    .map((v) => ({
+      id: v.id,
+      version: String(v[KINDS[kind].fragment]?.version ?? ""),
+      url: v[KINDS[kind].fragment]?.url,
+      patchOf: patchOf(v),
+    }));
 }
 
 /** How a subscriber's devices get the binary: through the hub, from an external URL, or resolved by the device. */
 function binaryMode(url: unknown): "hub" | "external" | "provided" {
   const k = classifyUrl(url).kind;
-  return k === "platform" ? "hub" : k;
+  return k === "platform" || k === "hub" ? "hub" : k;
+}
+
+/** Source versions the tenant removed from the import on purpose; follow doesn't bring them back. */
+function excludedOf(imp: LocalImport): Set<string> {
+  return excludedVersions(imp.item);
+}
+
+function missingVersions(imp: LocalImport, sourceVersionIds: string[]): string[] {
+  return missing(sourceVersionIds, new Set(imp.versions.keys()), excludedOf(imp));
 }
 
 function status(imp: LocalImport | undefined, sourceVersionIds: string[]) {
   if (!imp) return "not_imported";
-  return sourceVersionIds.some((id) => !imp.versions.has(id)) ? "update_available" : "imported";
+  return missingVersions(imp, sourceVersionIds).length ? "update_available" : "imported";
 }
 
 export async function listPackages(ctx: CallerContext, q: Record<string, unknown>) {
@@ -351,6 +397,7 @@ async function ownerPackages(access: Access, imports: Map<string, LocalImport>, 
     filtered.map(async (item) => {
       const kind = kindOfItem(item)!;
       const versions = sourceVersions(await access.svc.childAdditions(item.id), kind);
+      const bases = versions.filter((v) => !v.patchOf);
       const imp = imports.get(`${access.owner}:${item.id}`);
       return {
         ownerTenant: access.owner,
@@ -361,8 +408,10 @@ async function ownerPackages(access: Access, imports: Map<string, LocalImport>, 
         softwareType: item.softwareType,
         deviceType: item.c8y_Filter?.type,
         catalogs: visibleCatalogs(item, access).map((c) => ({ id: c.id, name: c.name })),
-        versionCount: versions.length,
-        latestVersion: latestVersion(versions.map((v) => v.version)),
+        versionCount: bases.length,
+        patchCount: versions.length - bases.length || undefined,
+        latestVersion: latestVersion(bases.map((v) => v.version)),
+        curated: item[SOURCE] ? true : undefined,
         status: status(imp, versions.map((v) => v.id)),
         localId: imp?.item.id,
       };
@@ -370,9 +419,9 @@ async function ownerPackages(access: Access, imports: Map<string, LocalImport>, 
   );
 }
 
-async function accessiblePackage(ctx: CallerContext, ownerTenant: string, sourceId: string) {
+async function accessiblePackage(ctx: CallerContext, ownerTenant: string, sourceId: string, accesses?: Map<string, Access>) {
   if (!isId(sourceId)) badRequest("invalid package id");
-  const access = (await subscribedAccess(ctx)).get(ownerTenant);
+  const access = (accesses ?? (await subscribedAccess(ctx))).get(ownerTenant);
   if (!access) throw new HttpError(404, `No subscribed catalogs from tenant ${ownerTenant}`);
   let item: ManagedObject;
   try {
@@ -391,6 +440,7 @@ async function accessiblePackage(ctx: CallerContext, ownerTenant: string, source
 export async function getPackage(ctx: CallerContext, ownerTenant: string, sourceId: string) {
   const { access, item, kind, catalogs, versions } = await accessiblePackage(ctx, ownerTenant, sourceId);
   const imp = (await localImports(ctx)).get(`${access.owner}:${item.id}`);
+  const excluded = imp ? excludedOf(imp) : new Set<string>();
   return {
     ownerTenant: access.owner,
     sourceId: item.id,
@@ -400,14 +450,17 @@ export async function getPackage(ctx: CallerContext, ownerTenant: string, source
     softwareType: item.softwareType,
     deviceType: item.c8y_Filter?.type,
     catalogs: catalogs.map((c) => ({ id: c.id, name: c.name })),
+    curated: item[SOURCE] ? true : undefined,
     status: status(imp, versions.map((v) => v.id)),
     localId: imp?.item.id,
     mode: imp?.item[SOURCE]?.mode,
     versions: versions.map((v) => ({
       sourceId: v.id,
       version: v.version,
+      patchOf: v.patchOf,
       binary: binaryMode(v.url),
       imported: !!imp?.versions.has(v.id),
+      excluded: excluded.has(v.id) || undefined,
       localId: imp?.versions.get(v.id)?.id,
     })),
   };
@@ -424,22 +477,30 @@ function pickVersions(requested: unknown, available: { id: string }[]): string[]
   return [...new Set(requested as string[])];
 }
 
+/** Creates local versions; patches before their base would fail to resolve, so bases go first. */
 async function createLocalVersions(
   ctx: CallerContext,
   localItemId: string,
   kind: Kind,
   owner: string,
   sourceItemId: string,
-  versions: { id: string; version: string; url: unknown }[],
+  versions: SourceVersion[],
 ) {
-  for (const v of versions) {
+  const ordered = [...versions.filter((v) => !v.patchOf), ...versions.filter((v) => v.patchOf)];
+  for (const v of ordered) {
     await ctx.client.createChildAddition(localItemId, {
       type: KINDS[kind].versionType,
       c8y_Global: {},
       [KINDS[kind].fragment]: { version: v.version, url: localUrl(v.url, ctx.domain, v.id) },
+      ...(v.patchOf ? { c8y_Patch: { dependency: v.patchOf } } : {}),
       [SOURCE]: { ownerTenant: owner, sourceItemId, sourceId: v.id, sourceVersion: v.version },
     });
   }
+}
+
+/** Version numbers the local item already has, its own ones included (merged items). */
+async function localVersionNumbers(ctx: CallerContext, localItemId: string, kind: Kind): Promise<Set<string>> {
+  return new Set((await ctx.client.childAdditions(localItemId)).map((v) => String(v[KINDS[kind].fragment]?.version)));
 }
 
 export async function importPackage(ctx: CallerContext, body: any) {
@@ -449,7 +510,6 @@ export async function importPackage(ctx: CallerContext, body: any) {
   const { access, item, kind, catalogs, versions } = await accessiblePackage(ctx, ownerTenant, String(body?.sourceId));
   const catalogId = body?.catalogId ?? catalogs[0].id;
   if (!catalogs.some((c) => c.id === catalogId)) badRequest(`Package is not in subscribed catalog ${catalogId}`);
-  const wanted = pickVersions(body?.versions, versions);
 
   const existing = (await localImports(ctx)).get(`${access.owner}:${item.id}`);
   if (existing) throw new HttpError(409, `Package already imported as ${existing.item.id}; use PATCH /imports/${existing.item.id}`);
@@ -458,7 +518,6 @@ export async function importPackage(ctx: CallerContext, body: any) {
   ).filter((m) => !m[SOURCE]);
   const now = new Date().toISOString();
   const meta = { ownerTenant: access.owner, catalogId, sourceId: item.id, mode, importedAt: now, lastSync: now };
-  const chosen = versions.filter((v) => wanted.includes(v.id));
 
   if (clash.length) {
     // A local item with this name exists (created by hand or reported by devices). Merge only when asked:
@@ -467,15 +526,18 @@ export async function importPackage(ctx: CallerContext, body: any) {
       throw new HttpError(409, `A local ${kind} item named "${item.name}" already exists (${clash[0].id}); send "merge": true to link it`);
     }
     const target = clash[0];
-    const own = new Set((await ctx.client.childAdditions(target.id)).map((v) => String(v[KINDS[kind].fragment]?.version)));
+    const own = await localVersionNumbers(ctx, target.id, kind);
+    const wanted = withPatchBases(pickVersions(body?.versions, versions), versions, own);
+    const chosen = versions.filter((v) => wanted.includes(v.id));
     const skipped = chosen.filter((v) => own.has(v.version)).map((v) => v.version);
     await ctx.client.updateMo(target.id, { [SOURCE]: { ...meta, merged: true } });
     await createLocalVersions(ctx, target.id, kind, access.owner, item.id, chosen.filter((v) => !own.has(v.version)));
     return { ...(await getImport(ctx, target.id)), merged: true, skippedVersions: skipped };
   }
 
+  const wanted = withPatchBases(pickVersions(body?.versions, versions), versions, new Set());
   const local = await ctx.client.createMo({ ...copyItemFields(item), [SOURCE]: meta } as Omit<ManagedObject, "id">);
-  await createLocalVersions(ctx, local.id, kind, access.owner, item.id, chosen);
+  await createLocalVersions(ctx, local.id, kind, access.owner, item.id, versions.filter((v) => wanted.includes(v.id)));
   return getImport(ctx, local.id);
 }
 
@@ -486,7 +548,51 @@ async function getLocalImport(ctx: CallerContext, localId: string): Promise<Loca
   return imp;
 }
 
-function describeImport(imp: LocalImport, sourceVersionIds?: string[]) {
+// ---------- source state: still offered? which versions? ----------
+
+/** owner -> ids of its catalogs offered to the tenant (subscribed or not). */
+type OfferIndex = Map<string, Set<string>>;
+
+async function offerIndex(tenant: string): Promise<OfferIndex> {
+  const out: OfferIndex = new Map();
+  for (const c of await offeredCatalogs(tenant)) {
+    const set = out.get(c.ownerTenant) ?? new Set<string>();
+    set.add(c.id);
+    out.set(c.ownerTenant, set);
+  }
+  return out;
+}
+
+interface SourceState {
+  /** The owner still publishes the package in a catalog offered to the tenant. */
+  available: boolean;
+  /** The package's versions at the owner; undefined if it is gone or can't be read. */
+  versions?: SourceVersion[];
+  /** The owner's item, when it still exists. */
+  item?: ManagedObject;
+}
+
+async function sourceState(index: OfferIndex, imp: LocalImport): Promise<SourceState> {
+  const src = imp.item[SOURCE];
+  const owner = String(src.ownerTenant);
+  const offered = index.get(owner);
+  let svc: C8yClient;
+  let item: ManagedObject;
+  try {
+    svc = await serviceClient(owner);
+    item = await svc.getMo(String(src.sourceId));
+  } catch {
+    return { available: false }; // deleted at the owner, or the hub no longer runs there
+  }
+  const available = !!offered && (item[PUBLISHED]?.catalogs ?? []).some((id: string) => offered.has(String(id)));
+  const versions = await svc
+    .childAdditions(item.id)
+    .then((vs) => sourceVersions(vs, kindOfItem(imp.item)!))
+    .catch(() => undefined);
+  return { available, versions, item };
+}
+
+function describeImport(imp: LocalImport, state: SourceState) {
   const src = imp.item[SOURCE];
   return {
     localId: imp.item.id,
@@ -499,51 +605,54 @@ function describeImport(imp: LocalImport, sourceVersionIds?: string[]) {
     importedAt: src.importedAt,
     lastSync: src.lastSync,
     merged: src.merged === true || undefined,
+    /** The owner withdrew or deleted the package: devices can no longer download it through the hub. */
+    deprecated: !state.available || undefined,
+    excludedVersions: src.excluded?.length ? src.excluded : undefined,
     versions: [...imp.versions.values()].map((v) => ({
       localId: v.id,
       sourceId: v[SOURCE].sourceId,
       version: v[SOURCE].sourceVersion,
+      patchOf: patchOf(v),
     })),
-    updatesAvailable: sourceVersionIds ? sourceVersionIds.filter((id) => !imp.versions.has(id)).length : undefined,
+    updatesAvailable: state.versions ? missingVersions(imp, state.versions.map((v) => v.id)).length : undefined,
   };
 }
 
-export async function getImport(ctx: CallerContext, localId: string) {
+export async function getImport(ctx: CallerContext, localId: string, index?: OfferIndex) {
   const imp = await getLocalImport(ctx, localId);
-  const svc = await serviceClient(imp.item[SOURCE].ownerTenant);
-  const kind = kindOfItem(imp.item)!;
-  const ids = await svc
-    .childAdditions(imp.item[SOURCE].sourceId)
-    .then((vs) => sourceVersions(vs, kind).map((v) => v.id))
-    .catch(() => undefined); // source deleted at the owner: still list the local import
-  return describeImport(imp, ids);
+  return describeImport(imp, await sourceState(index ?? (await offerIndex(ctx.tenant)), imp));
 }
 
 export async function listImports(ctx: CallerContext) {
-  const imports = [...(await localImports(ctx)).values()];
-  return Promise.all(imports.map((i) => getImport(ctx, i.item.id)));
+  const [imports, index] = await Promise.all([localImports(ctx), offerIndex(ctx.tenant)]);
+  return Promise.all([...imports.values()].map(async (imp) => describeImport(imp, await sourceState(index, imp))));
 }
 
 export async function updateImport(ctx: CallerContext, localId: string, body: any) {
   const imp = await getLocalImport(ctx, localId);
   const src = imp.item[SOURCE];
   const { kind, versions } = await accessiblePackage(ctx, src.ownerTenant, String(src.sourceId));
+  const excluded = excludedOf(imp);
   const update: Record<string, unknown> = { ...src, lastSync: new Date().toISOString() };
   if (body?.mode !== undefined) {
     if (body.mode !== "pinned" && body.mode !== "follow") badRequest('mode must be "pinned" or "follow"');
     update.mode = body.mode;
   }
   if (body?.addVersions !== undefined) {
-    const add = pickVersions(body.addVersions, versions).filter((id) => !imp.versions.has(id));
+    const own = await localVersionNumbers(ctx, imp.item.id, kind);
+    const add = withPatchBases(pickVersions(body.addVersions, versions), versions, own).filter((id) => !imp.versions.has(id));
     await createLocalVersions(ctx, imp.item.id, kind, src.ownerTenant, String(src.sourceId), versions.filter((v) => add.includes(v.id)));
+    for (const id of add) excluded.delete(id);
   }
   if (body?.removeVersions !== undefined) {
     if (!Array.isArray(body.removeVersions) || !body.removeVersions.every(isId)) badRequest("removeVersions must be a list of source version ids");
     for (const id of body.removeVersions as string[]) {
       const local = imp.versions.get(id);
       if (local) await ctx.client.deleteMo(local.id);
+      excluded.add(id); // so follow doesn't bring it back
     }
   }
+  update.excluded = excluded.size ? [...excluded] : undefined;
   await ctx.client.updateMo(imp.item.id, { [SOURCE]: update });
   return getImport(ctx, imp.item.id);
 }
@@ -554,4 +663,77 @@ export async function deleteImport(ctx: CallerContext, localId: string) {
   // A merged item existed before the import: unlink it and keep it with its own versions.
   if (imp.item[SOURCE].merged) await ctx.client.updateMo(imp.item.id, { [SOURCE]: null });
   else await ctx.client.deleteMo(imp.item.id);
+}
+
+// ---------- sync: follow new versions, record withdrawn sources ----------
+
+export interface SyncResult {
+  localId: string;
+  added: string[];
+  deprecated: boolean;
+}
+
+const LAST_SYNC_WRITE_MS = 60 * 60_000;
+
+/**
+ * Brings one import up to date. A followed package gets every new version the owner added, as long as
+ * the tenant is still subscribed to a catalog it is in; pinned ones never change. Both record whether the
+ * owner withdrew the package (`deprecated`), so the repository can show it without asking the owner.
+ * Writes only when something changed, plus `lastSync` at most once an hour.
+ */
+export async function syncImport(
+  ctx: CallerContext,
+  imp: LocalImport,
+  index: OfferIndex,
+  accesses: Map<string, Access>,
+): Promise<SyncResult> {
+  const src = imp.item[SOURCE];
+  const kind = kindOfItem(imp.item)!;
+  const state = await sourceState(index, imp);
+  const deprecated = !state.available;
+  let added: SourceVersion[] = [];
+
+  if (src.mode === "follow" && state.available && state.versions && state.item) {
+    const access = accesses.get(String(src.ownerTenant));
+    const subscribed = !!access && visibleCatalogs(state.item, access).length > 0;
+    const missing = new Set(missingVersions(imp, state.versions.map((v) => v.id)));
+    if (subscribed && missing.size) {
+      const own = await localVersionNumbers(ctx, imp.item.id, kind); // merged items keep their own versions
+      added = state.versions.filter((v) => missing.has(v.id) && !own.has(v.version));
+      await createLocalVersions(ctx, imp.item.id, kind, String(src.ownerTenant), String(src.sourceId), added);
+    }
+  }
+
+  const now = Date.now();
+  const stale = now - Date.parse(src.lastSync ?? "") > LAST_SYNC_WRITE_MS;
+  if (added.length || deprecated !== (src.deprecated === true) || (src.mode === "follow" && stale)) {
+    await ctx.client.updateMo(imp.item.id, {
+      [SOURCE]: { ...src, deprecated: deprecated || undefined, lastSync: new Date(now).toISOString() },
+    });
+  }
+  return { localId: imp.item.id, added: added.map((v) => v.version), deprecated };
+}
+
+/** Syncs every import of a tenant. */
+export async function syncAllImports(ctx: CallerContext): Promise<SyncResult[]> {
+  const imports = [...(await localImports(ctx)).values()];
+  if (!imports.length) return [];
+  const [index, accesses] = await Promise.all([offerIndex(ctx.tenant), subscribedAccess(ctx)]);
+  const out: SyncResult[] = [];
+  for (const imp of imports) {
+    try {
+      out.push(await syncImport(ctx, imp, index, accesses));
+    } catch (e) {
+      console.warn(`Sync of import ${imp.item.id} in ${ctx.tenant} failed:`, (e as Error).message);
+    }
+  }
+  return out;
+}
+
+/** `POST /imports/{localId}/sync`: sync one import now, with the caller's credentials. */
+export async function syncOne(ctx: CallerContext, localId: string) {
+  const imp = await getLocalImport(ctx, localId);
+  const [index, accesses] = await Promise.all([offerIndex(ctx.tenant), subscribedAccess(ctx)]);
+  const result = await syncImport(ctx, imp, index, accesses);
+  return { ...(await getImport(ctx, localId, index)), added: result.added };
 }

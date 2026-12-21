@@ -70,6 +70,9 @@ import { HUB_ROOT } from './tabs.factory';
               <tr>
                 <td>
                   <a [routerLink]="['/', root, 'packages', p.ownerTenant, p.sourceId]">{{ p.name }}</a>
+                  @if (p.curated) {
+                    <span class="tag tag--info m-l-4" [title]="'Selected by the owner from a management catalog' | translate">{{ 'Curated' | translate }}</span>
+                  }
                   @if (p.description) {
                     <div class="text-muted small text-truncate" style="max-width: 360px" [title]="p.description">{{ p.description }}</div>
                   }
@@ -78,7 +81,7 @@ import { HUB_ROOT } from './tabs.factory';
                 <td>{{ p.kind | translate }}</td>
                 <td>{{ p.softwareType || '–' }}</td>
                 <td>{{ p.deviceType || '–' }}</td>
-                <td>{{ p.latestVersion || '–' }} <span class="text-muted small">({{ p.versionCount }})</span></td>
+                <td>{{ p.latestVersion || '–' }} <span class="text-muted small">({{ p.versionCount }}@if (p.patchCount) { + {{ p.patchCount }} {{ 'patches' | translate }} })</span></td>
                 <td><hub-status-badge [status]="p.status"></hub-status-badge></td>
               </tr>
             } @empty {

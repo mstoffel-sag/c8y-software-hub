@@ -20,6 +20,7 @@ const MARK = 'hubMarked';
 interface HubItem {
   merged: boolean;
   catalogId: string;
+  deprecated: boolean;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -66,7 +67,11 @@ export class HubListMarker {
       this.items = new Map(
         data
           .filter((mo) => mo['c8y_SoftwareHubSource']?.sourceId)
-          .map((mo) => [String(mo.id), { merged: mo['c8y_SoftwareHubSource'].merged === true, catalogId: String(mo['c8y_SoftwareHubSource'].catalogId) }]),
+          .map((mo) => [String(mo.id), {
+              merged: mo['c8y_SoftwareHubSource'].merged === true,
+              catalogId: String(mo['c8y_SoftwareHubSource'].catalogId),
+              deprecated: mo['c8y_SoftwareHubSource'].deprecated === true,
+            }]),
       );
     } catch {
       this.items = new Map();
@@ -100,9 +105,13 @@ export class HubListMarker {
       a.dataset[MARK] = id;
       if (!item) return;
       const icon = document.createElement('i');
-      icon.className = 'hub-list-mark icon c8y-icon dlt-c8y-icon-cloud-download text-info m-l-4';
+      icon.className = `hub-list-mark icon c8y-icon dlt-c8y-icon-cloud-download m-l-4 ${item.deprecated ? 'text-danger' : 'text-info'}`;
       const catalog = this.catalogNames.get(item.catalogId);
-      const what = item.merged ? 'Includes software hub versions' : 'From software hub';
+      const what = item.deprecated
+        ? 'From software hub, withdrawn by its owner'
+        : item.merged
+          ? 'Includes software hub versions'
+          : 'From software hub';
       icon.title = catalog ? `${what} · ${catalog}` : what;
       icon.setAttribute('aria-label', icon.title);
       icon.setAttribute('role', 'img');

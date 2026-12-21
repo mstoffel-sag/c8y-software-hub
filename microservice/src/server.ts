@@ -4,6 +4,7 @@ import { streamBinary } from "./binaries.js";
 import { callerContext, config, hostingTenant, hubMode } from "./context.js";
 import * as hub from "./hub.js";
 import { normalizeIds } from "./model.js";
+import { startSync } from "./sync.js";
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
@@ -78,6 +79,7 @@ app.post("/imports", h(async (req, res) => {
 }));
 app.patch("/imports/:localId", h(async (req) => hub.updateImport(await callerContext(req), String(req.params.localId), req.body)));
 app.delete("/imports/:localId", h(async (req) => hub.deleteImport(await callerContext(req), String(req.params.localId))));
+app.post("/imports/:localId/sync", h(async (req) => hub.syncOne(await callerContext(req), String(req.params.localId))));
 
 // Binary download for devices
 app.get("/binaries/:sourceVersionId", h(async (req, res) => {
@@ -96,5 +98,6 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
 });
 
 app.listen(config.port, () => {
+  startSync();
   console.log(`software-hub listening on ${config.port}, hosting tenant ${hostingTenant()} (${hubMode()} mode)`);
 });

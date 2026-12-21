@@ -17,6 +17,8 @@ interface Item {
   softwareType?: string;
   deviceType?: string;
   published: boolean;
+  /** Imported from the hub: publishing it is curation, which only some packages allow. */
+  fromHub: boolean;
 }
 
 /** Packages of one owned catalog: tick items from the tenant's own repositories to publish them. */
@@ -40,6 +42,14 @@ interface Item {
       <div class="card-block p-b-0">
         <p class="text-muted">
           {{ 'Tick a package to publish it. Subscribed tenants see the change at once; packages they already imported stay with them when you withdraw one.' | translate }}
+        </p>
+        <p class="text-muted">
+          <i c8yIcon="info-circle" class="m-r-4"></i>
+          {{ 'Only packages in the repositories of this tenant are listed. To offer a new one, add it to the' | translate }}
+          <a [routerLink]="['/software']">{{ 'software repository' | translate }}</a>
+          {{ 'or' | translate }}
+          <a [routerLink]="['/firmware']">{{ 'firmware repository' | translate }}</a>
+          {{ 'first.' | translate }}
         </p>
         <div class="d-flex gap-8 m-b-8">
           <div class="input-group input-group-search" style="max-width: 320px">
@@ -85,6 +95,11 @@ interface Item {
                 </td>
                 <td>
                   <a [routerLink]="['/', i.kind, i.id]">{{ i.name }}</a>
+                  @if (i.fromHub) {
+                    <span class="tag tag--info m-l-4" [title]="'Imported from a management catalog. It can be published here only if management offers it to all tenants.' | translate">
+                      {{ 'From hub' | translate }}
+                    </span>
+                  }
                   @if (i.description) {
                     <div class="text-muted small">{{ i.description }}</div>
                   }
@@ -94,7 +109,13 @@ interface Item {
                 <td>{{ i.deviceType ?? 'Any' }}</td>
               </tr>
             } @empty {
-              <tr><td colspan="5" class="text-muted">{{ 'No packages match.' | translate }}</td></tr>
+              <tr>
+                <td colspan="5" class="text-muted">
+                  {{ 'No packages match.' | translate }}
+                  <a [routerLink]="['/software']">{{ 'Add software' | translate }}</a> ·
+                  <a [routerLink]="['/firmware']">{{ 'Add firmware' | translate }}</a>
+                </td>
+              </tr>
             }
           </tbody>
         </table>
@@ -162,6 +183,7 @@ export class CatalogPackagesComponent implements OnInit {
       softwareType: mo['softwareType'] || undefined,
       deviceType: mo['c8y_Filter']?.type || undefined,
       published: (mo[PUBLISHED]?.catalogs ?? []).map(String).includes(catalogId),
+      fromHub: !!mo['c8y_SoftwareHubSource'],
     };
   }
 

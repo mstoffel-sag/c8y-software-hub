@@ -15,6 +15,12 @@ import {
   platformOfferable,
   platformOwnersFor,
   type TenantInfo,
+  isOfferedVersion,
+  patchOf,
+  withPatchBases,
+  type SourceVersion,
+  excludedVersions,
+  missing,
 } from "../src/model.js";
 
 describe("classifyUrl", () => {
@@ -191,5 +197,63 @@ describe("platform mode hierarchy", () => {
     expect(platformOfferable(table, "management", "management").map((t) => t.id)).toEqual(tenants.map((t) => t.id));
     expect(platformOfferable(table, "entA", "management").map((t) => t.id)).toEqual(["a1", "a2"]);
     expect(platformOfferable(table, "a1", "management")).toEqual([]);
+  });
+});
+
+describe("curated packages (hub URLs)", () => {
+  it("recognizes a version behind an owner's own hub endpoint", () => {
+    expect(classifyUrl("https://enta.eu-latest.cumulocity.com/service/software-hub/binaries/88231")).toEqual({
+      kind: "hub",
+      sourceVersionId: "88231",
+    });
+  });
+  it("points a curated version at the subscriber's hub, keyed by the owner's version id", () => {
+    expect(localUrl("https://enta.example/service/software-hub/binaries/88231", "a1.example", "99001")).toBe(
+      "https://a1.example/service/software-hub/binaries/99001",
+    );
+  });
+  it("keeps other service URLs external", () => {
+    expect(classifyUrl("https://x.example/service/other/binaries/1").kind).toBe("external");
+  });
+});
+
+describe("firmware patches", () => {
+  const base = { id: "1", type: "c8y_FirmwareBinary", c8y_Firmware: { version: "1.0" } };
+  const patch = { id: "2", type: "c8y_FirmwareBinary", c8y_Firmware: { version: "1.0.1" }, c8y_Patch: { dependency: "1.0" } };
+  const swPatch = { id: "3", type: "c8y_SoftwareBinary", c8y_Patch: { dependency: "1.0" } };
+
+  it("offers firmware patches but not software ones", () => {
+    expect(isOfferedVersion(base, "firmware")).toBe(true);
+    expect(isOfferedVersion(patch, "firmware")).toBe(true);
+    expect(isOfferedVersion(swPatch, "software")).toBe(false);
+  });
+  it("reads the base version a patch depends on", () => {
+    expect(patchOf(patch)).toBe("1.0");
+    expect(patchOf(base)).toBeUndefined();
+  });
+
+  const available: SourceVersion[] = [
+    { id: "1", version: "1.0", url: "" },
+    { id: "2", version: "1.0.1", url: "", patchOf: "1.0" },
+    { id: "3", version: "2.0", url: "" },
+  ];
+  it("adds the base version of a chosen patch", () => {
+    expect(withPatchBases(["2"], available, new Set()).sort()).toEqual(["1", "2"]);
+  });
+  it("doesn't add the base when the tenant already has it", () => {
+    expect(withPatchBases(["2"], available, new Set(["1.0"]))).toEqual(["2"]);
+  });
+  it("leaves base-only choices alone", () => {
+    expect(withPatchBases(["3"], available, new Set())).toEqual(["3"]);
+  });
+});
+
+describe("follow diff", () => {
+  it("lists versions neither imported nor removed on purpose", () => {
+    expect(missing(["1", "2", "3", "4"], new Set(["1"]), new Set(["3"]))).toEqual(["2", "4"]);
+  });
+  it("reads excluded ids as strings", () => {
+    expect(excludedVersions({ id: "9", c8y_SoftwareHubSource: { excluded: [12, "13"] } })).toEqual(new Set(["12", "13"]));
+    expect(excludedVersions({ id: "9" })).toEqual(new Set());
   });
 });

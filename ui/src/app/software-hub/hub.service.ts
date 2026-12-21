@@ -24,6 +24,10 @@ export interface PackageSummary {
   catalogs: { id: string; name: string }[];
   latestVersion?: string;
   versionCount: number;
+  /** Firmware patches, on top of versionCount. */
+  patchCount?: number;
+  /** The owner imported this package itself and offers it on (curated catalog). */
+  curated?: boolean;
   status: 'not_imported' | 'imported' | 'update_available';
   localId?: string;
 }
@@ -31,11 +35,15 @@ export interface PackageSummary {
 export interface PackageVersion {
   sourceId: string;
   version: string;
+  /** Firmware patch: the base version it depends on. */
+  patchOf?: string;
+  /** Removed from the import on purpose; follow does not bring it back. */
+  excluded?: boolean;
   binary: 'hub' | 'external' | 'provided';
   imported: boolean;
 }
 
-export interface PackageDetail extends Omit<PackageSummary, 'latestVersion' | 'versionCount'> {
+export interface PackageDetail extends Omit<PackageSummary, 'latestVersion' | 'versionCount' | 'patchCount'> {
   versions: PackageVersion[];
 }
 
@@ -50,7 +58,10 @@ export interface ImportInfo {
   importedAt: string;
   lastSync: string;
   merged?: boolean;
-  versions: { localId: string; sourceId: string; version: string }[];
+  /** The owner withdrew or deleted the package; devices can no longer download it through the hub. */
+  deprecated?: boolean;
+  excludedVersions?: string[];
+  versions: { localId: string; sourceId: string; version: string; patchOf?: string }[];
   updatesAvailable?: number;
 }
 
@@ -153,6 +164,11 @@ export class HubService {
 
   updateImport(localId: string, body: { mode?: string; addVersions?: string[]; removeVersions?: string[] }) {
     return this.call<ImportInfo>('PATCH', `/imports/${localId}`, body);
+  }
+
+  /** Brings a followed import up to date now instead of waiting for the background sync. */
+  syncImport(localId: string) {
+    return this.call<ImportInfo & { added: string[] }>('POST', `/imports/${localId}/sync`);
   }
 
   removeImport(localId: string) {

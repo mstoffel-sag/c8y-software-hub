@@ -43,6 +43,9 @@ import { versionsText } from './text';
             <dt>{{ 'Device type' | translate }}</dt><dd>{{ p.deviceType || ('Any' | translate) }}</dd>
             <dt>{{ 'Catalogs' | translate }}</dt><dd>{{ catalogNames() }}</dd>
             <dt>{{ 'Owner' | translate }}</dt><dd>{{ p.ownerTenant }}</dd>
+            @if (p.curated) {
+              <dt>{{ 'Curated' | translate }}</dt><dd>{{ 'Selected by the owner from a management catalog' | translate }}</dd>
+            }
             @if (imp(); as i) {
               <dt>{{ 'Local item' | translate }}</dt>
               <dd><a [routerLink]="['/', i.kind, i.localId]">{{ 'Open in repository' | translate }}</a></dd>
@@ -76,11 +79,20 @@ import { versionsText } from './text';
                     <span></span>
                   </label>
                 </td>
-                <td>{{ v.version }}</td>
+                <td>
+                  @if (v.patchOf) {
+                    <span class="p-l-16 text-muted">↳</span> {{ v.version }}
+                    <span class="text-muted small">{{ 'patch of' | translate }} {{ v.patchOf }}</span>
+                  } @else {
+                    {{ v.version }}
+                  }
+                </td>
                 <td>{{ binaryLabel[v.binary] | translate }}</td>
                 <td>
                   @if (v.imported) {
                     <i c8yIcon="check" class="text-success"></i> {{ 'Imported' | translate }}
+                  } @else if (v.excluded) {
+                    <span class="text-muted" [title]="'Removed from this import; follow does not add it again.' | translate">{{ 'Removed' | translate }}</span>
                   } @else {
                     <span class="text-muted">–</span>
                   }
@@ -122,7 +134,7 @@ export class PackageDetailComponent implements OnInit {
   private modal = inject(ModalService);
   private route = inject(ActivatedRoute);
   readonly root = HUB_ROOT;
-  readonly binaryLabel = { hub: 'Uploaded, served by the hub', external: 'External URL', provided: 'Provided by the device' } as const;
+  readonly binaryLabel = { hub: 'Served by the hub', external: 'External URL', provided: 'Provided by the device' } as const;
 
   pkg = signal<PackageDetail | null>(null);
   imp = signal<ImportInfo | null>(null);

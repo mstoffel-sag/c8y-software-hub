@@ -9,7 +9,7 @@ Design and requirements live in [openspec/](openspec/) ([OpenSpec](https://githu
 `openspec/specs/` for requirements per capability, and `openspec/changes/` for open milestones.
 Run `openspec list` and `openspec validate --all` to check them.
 
-## Status: milestones 1 to 3
+## Status: milestones 1 to 5 built
 
 The hub picks its mode from the tenant it is deployed in:
 
@@ -28,8 +28,14 @@ In both modes:
     offered to, publish packages, and see which tenants subscribed.
   - Subtenants get **Browse**, **Catalogs** and **Imported**. Imported items are labeled in the software
     and firmware repository.
-- No background sync for followed packages yet (milestone 4). Packages imported from the hub can't be published
-  in a catalog yet (curation, milestone 5).
+- Followed packages get new versions from a background sync every `HUB_SYNC_INTERVAL_SECONDS` (default 300);
+  Imported has Sync now. Versions removed from an import stay removed.
+- Curation (platform mode): an enterprise can publish packages it imported from a management catalog offered to
+  all tenants; its subtenants' devices download through two hops to the binary in management.
+- Firmware patches are offered and imported with their base version.
+- Packages the owner withdraws stay in subscribers' repositories, marked "Withdrawn by owner"; devices can no
+  longer download them through the hub.
+- Milestones 4 and 5 are not yet verified end to end; their OpenSpec changes stay open until they are.
 
 ## Build
 
@@ -80,7 +86,8 @@ the standard inventory permissions apply.
 | GET | `/packages?catalog=&kind=&softwareType=&deviceType=&q=` | Subtenant | Packages in subscribed catalogs |
 | GET | `/packages/{ownerTenant}/{sourceId}` | Subtenant | Package detail with versions |
 | GET / POST | `/imports` | Subtenant | `{sourceId, catalogId?, mode: "pinned" \| "follow", versions: "all" \| [ids]}` |
-| GET / PATCH / DELETE | `/imports/{localId}` | Subtenant | `{mode?, addVersions?, removeVersions?}` |
+| GET / PATCH / DELETE | `/imports/{localId}` | Subtenant | `{mode?, addVersions?, removeVersions?}`; GET returns `deprecated` when the owner withdrew the package |
+| POST | `/imports/{localId}/sync` | Subtenant | Sync one import now; returns the import and the versions `added` |
 | GET | `/binaries/{sourceVersionId}` | Devices | Streams the binary if this tenant imported the version and the owner still publishes it in a catalog offered to this tenant |
 
 ### Why the hub requests `ROLE_TENANT_MANAGEMENT_READ`
