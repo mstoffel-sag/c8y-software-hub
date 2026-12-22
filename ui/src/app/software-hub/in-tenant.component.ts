@@ -10,6 +10,7 @@ import { BsDropdownModule } from 'ngx-bootstrap/dropdown';
 import { BsModalService } from 'ngx-bootstrap/modal';
 import { Observable } from 'rxjs';
 import { runLimited } from './browse-groups';
+import { bulkErrorText, isSignedOut } from './bulk-errors';
 import { HubService, ImportInfo } from './hub.service';
 import { onLinkParams } from './link-params';
 import { confirmRemoval, itemLabel } from './remove-items';
@@ -478,13 +479,16 @@ export class InTenantComponent implements OnInit {
     if (!plan) return;
     this.busy.set(true);
     const unlink = new Set(plan.unlink);
+    let signedOut: unknown;
     const results = await runLimited([...plan.remove, ...plan.unlink], CONCURRENCY, async (item) => {
+      if (signedOut) return { item, error: signedOut };
       try {
         if (unlink.has(item)) await this.hub.removeImport(item.id);
         else await this.repository.delete({ id: item.id });
-        return { item, error: '' };
+        return { item, error: null };
       } catch (e) {
-        return { item, error: errorText(e) };
+        if (isSignedOut(e)) signedOut = e;
+        return { item, error: e ?? new Error('unknown error') };
       }
     });
     this.busy.set(false);
@@ -492,13 +496,8 @@ export class InTenantComponent implements OnInit {
     const failed = results.filter((r) => r.error);
     this.select(done.map((r) => r.item), false);
     if (done.length) this.alert.success(done.length === 1 ? `Removed ${unlink.has(done[0].item) ? 'the hub versions of ' : ''}${itemLabel(done[0].item)}.` : `Removed ${done.length} packages.`);
-    if (failed.length) this.alert.danger(`Could not remove ${failed.map((r) => `${itemLabel(r.item)}: ${r.error}`).join('; ')}`);
-    await this.load();
+    if (failed.length) this.alert.danger(bulkErrorText('remove', failed.map((r) => ({ label: itemLabel(r.item), error: r.error }))));
+    // Signed out, a reload would only add a second error.
+    if (!signedOut) await this.load();
   }
-}
-
-/** Errors come as Error from the hub and as { data, res } from the platform client. */
-function errorText(e: unknown): string {
-  const data = (e as { data?: { message?: string } })?.data;
-  return data?.message ?? (e instanceof Error ? e.message : 'unknown error');
 }

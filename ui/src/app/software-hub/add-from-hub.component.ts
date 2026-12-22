@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { PackageGroup, groupPackages, importCatalog, importable, packageKey, runLimited } from './browse-groups';
+import { bulkErrorText, isSignedOut } from './bulk-errors';
 import { CatalogsComponent } from './catalogs.component';
 import { HubError, HubService, PackageSummary } from './hub.service';
 import { StatusBadgeComponent } from './status-badge.component';
@@ -355,17 +356,20 @@ export class AddFromHubComponent implements OnInit {
     const catalog = this.catalog;
     const mode = this.follow ? 'follow' : 'pinned';
     this.working.set({ done: 0, total: list.length });
+    let signedOut: unknown;
     const results = await runLimited(list, CONCURRENCY, async (p) => {
       let outcome: 'imported' | 'exists' | 'failed';
-      let error = '';
+      let error: unknown = null;
       let localId = '';
+      if (signedOut) return { p, outcome: 'failed' as const, error: signedOut, localId };
       try {
         const added = await this.hub.importPackage({ ownerTenant: p.ownerTenant, sourceId: p.sourceId, catalogId: importCatalog(p, catalog), mode, versions: 'all' });
         localId = added.localId;
         outcome = 'imported';
       } catch (e) {
         outcome = e instanceof HubError && e.status === 409 ? 'exists' : 'failed';
-        error = e instanceof Error ? e.message : String(e);
+        error = e;
+        if (isSignedOut(e)) signedOut = e;
       }
       this.working.update((s) => s && { ...s, done: s.done + 1 });
       return { p, outcome, error, localId };
@@ -382,12 +386,12 @@ export class AddFromHubComponent implements OnInit {
       this.alert.warning(`Skipped ${exists.length === 1 ? '1 package that already exists' : `${exists.length} packages that already exist`} in this tenant under the same name: ${exists.map((r) => label(r.p)).join(', ')}. Open a package here to combine it with the hub versions.`);
     }
     if (failed.length) {
-      this.alert.danger(`Could not add ${failed.length === 1 ? '1 package' : `${failed.length} packages`}: ${failed.map((r) => `${label(r.p)}: ${r.error}`).join('; ')}`);
+      this.alert.danger(bulkErrorText('add', failed.map((r) => ({ label: label(r.p), error: r.error }))));
     }
     this.hub.justAdded.set(done.map((r) => r.localId));
     // Stay here when something needs a look; the added packages still show as Just added over there.
     if (done.length === results.length) await this.router.navigate(['/', this.root, 'in-tenant']);
-    else await this.load();
+    else if (!signedOut) await this.load();
   }
 
   private label = (p: PackageSummary) => `${p.name}${p.softwareType ? ` (${p.softwareType})` : ''}`;
