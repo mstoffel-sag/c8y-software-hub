@@ -10,6 +10,14 @@ and be named with the reason.
 - **WHEN** a user selects two pinned packages, one that is not pinned and one local package
 - **THEN** Unpin offers to change two packages and Pin one
 
+### Requirement: Pin choice when adding
+The dialog that confirms adding packages SHALL let the user choose whether to pin them, pinned by default. The
+choice SHALL apply only to the packages being added.
+
+#### Scenario: Add without pinning
+- **WHEN** a user unticks Pin in the dialog and adds two packages
+- **THEN** those two are added as Not pinned, and the next time the dialog opens Pin is ticked again
+
 ### Requirement: Wording for pinning
 The UI SHALL call a package that keeps its versions Pinned, one that gets new versions automatically Not pinned,
 and a row with both Partly pinned.

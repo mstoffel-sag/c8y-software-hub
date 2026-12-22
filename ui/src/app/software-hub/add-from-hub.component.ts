@@ -57,10 +57,6 @@ const CONCURRENCY = 4;
           </select>
         </div>
         <div class="d-flex a-i-center gap-16 m-l-auto">
-          <label class="c8y-checkbox m-b-0" [title]="'Pinned packages keep the versions they have now. Without this, new versions from the owner are added automatically.' | translate">
-            <input type="checkbox" [(ngModel)]="pin" [disabled]="!!working()" />
-            <span></span><span>{{ 'Pin added packages' | translate }}</span>
-          </label>
           <button class="btn btn-primary" type="button" [disabled]="!!working() || !selectedPackages().length" (click)="addSelected()">
             @if (working(); as w) {
               {{ 'Adding' | translate }} {{ w.done }}/{{ w.total }}
@@ -213,8 +209,6 @@ export class AddFromHubComponent implements OnInit {
   selected = signal(new Set<string>());
   expanded = signal(new Set<string>());
   working = signal<{ done: number; total: number } | null>(null);
-  /** Pin the added packages; otherwise new versions are added automatically. */
-  pin = true;
   private filter = signal({ q: '', show: 'new' as 'new' | 'all', catalog: '', kind: '', softwareType: '' });
 
   get q() { return this.filter().q; }
@@ -320,20 +314,23 @@ export class AddFromHubComponent implements OnInit {
   async addSelected() {
     const list = this.selectedPackages();
     if (!list.length) return;
-    const how = this.pin ? 'They are pinned: they keep the versions they have now until you update or unpin them.' : 'They are not pinned: new versions are added automatically.';
+    const one = list.length === 1;
+    let pin = true;
     try {
-      await this.modal.confirm(
+      const answer = await this.modal.confirm(
         'Add to this tenant',
-        `Add ${list.length === 1 ? '1 package' : `${list.length} packages`} with all versions? ${how} Packages this tenant already has under the same name are skipped; open them here to combine them with the hub versions.`,
+        `Add ${one ? '1 package' : `${list.length} packages`} with all versions? Packages this tenant already has under the same name are skipped; open them here to combine them with the hub versions.`,
         Status.INFO,
         { ok: 'Add', cancel: 'Cancel' },
+        { pin: { text: `Pin ${one ? 'this package' : 'these packages'}: keep the current versions. Untick to add new versions automatically.`, checked: true } },
       );
+      if (typeof answer === 'object') pin = answer.confirmOptions?.['pin'] !== false;
     } catch {
       return; // cancelled
     }
 
     const catalog = this.catalog;
-    const mode = this.pin ? 'pinned' : 'follow';
+    const mode = pin ? 'pinned' : 'follow';
     this.working.set({ done: 0, total: list.length });
     let signedOut: unknown;
     const results = await runLimited(list, CONCURRENCY, async (p) => {
