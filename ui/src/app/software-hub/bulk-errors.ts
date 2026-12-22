@@ -22,7 +22,7 @@ function reasonOf(e: unknown): string {
 }
 
 /** One message for all failures: each reason once, with the packages it applies to. */
-export function bulkErrorText(action: 'add' | 'remove', failures: BulkFailure[]): string {
+export function bulkErrorText(action: 'add' | 'remove' | 'pin' | 'unpin', failures: BulkFailure[]): string {
   const n = failures.length === 1 ? '1 package' : `${failures.length} packages`;
   if (failures.some((f) => isSignedOut(f.error))) {
     return `Could not ${action} ${n}, because you are no longer signed in. Reload the page, sign in and try again.`;

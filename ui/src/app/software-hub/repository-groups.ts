@@ -137,3 +137,11 @@ export function needsAttention(item: RepositoryItem, imports: Map<string, Import
   const h = hubSummary([item], imports);
   return !!h && (h.withdrawn > 0 || h.updates > 0);
 }
+
+/** Items whose pin status can change to `mode`: from the hub, not withdrawn, and not in that mode yet. */
+export function canSwitchTo(mode: ImportInfo['mode'], items: RepositoryItem[], imports: Map<string, ImportInfo>): RepositoryItem[] {
+  return items.filter((i) => {
+    const imp = imports.get(i.id);
+    return !!imp && !imp.deprecated && imp.mode !== mode;
+  });
+}

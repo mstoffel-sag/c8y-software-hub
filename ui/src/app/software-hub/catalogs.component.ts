@@ -1,17 +1,17 @@
-import { Component, OnInit, inject, output, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { AlertService, CoreModule } from '@c8y/ngx-components';
 import { Catalog, HubService } from './hub.service';
 
-/** Catalogs offered to this tenant, with a Subscribe switch each. A panel above the list in Add from hub. */
+/** Catalogs offered to this tenant, with a Subscribe switch each. The Catalogs tab. */
 @Component({
   selector: 'hub-catalogs',
   standalone: true,
   imports: [CoreModule],
   template: `
-    <div class="card m-b-0">
-      <div class="card-header separator d-flex a-i-center">
-        <h4 class="card-title">{{ 'Catalogs' | translate }}</h4>
-        <button class="btn btn-dot m-l-auto" type="button" [title]="'Close' | translate" (click)="closed.emit()"><i c8yIcon="times"></i></button>
+    <c8y-title>{{ 'Software hub' | translate }}</c8y-title>
+    <div class="card content-fullpage">
+      <div class="card-header separator">
+        <span class="text-muted">{{ 'Packages from the catalogs you subscribe to are listed under Add from hub.' | translate }}</span>
       </div>
       @if (loading()) {
         <c8y-loading></c8y-loading>
@@ -52,9 +52,6 @@ export class CatalogsComponent implements OnInit {
   catalogs = signal<Catalog[]>([]);
   loading = signal(true);
   busy = signal<string | null>(null);
-  /** A subscription was added or removed. */
-  changed = output<void>();
-  closed = output<void>();
 
   ngOnInit() {
     this.load();
@@ -80,7 +77,6 @@ export class CatalogsComponent implements OnInit {
         await this.hub.subscribe(c);
         this.alert.success(`Subscribed to ${c.name}.`);
       }
-      this.changed.emit();
       await this.load();
     } catch (e) {
       this.alert.addServerFailure(e);

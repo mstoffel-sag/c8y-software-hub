@@ -2,7 +2,7 @@ import { Component, OnInit, Type, computed, inject, signal } from '@angular/core
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { InventoryService } from '@c8y/client';
-import { AlertService, CoreModule, ModalService } from '@c8y/ngx-components';
+import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { AddFirmwareModalComponent, AddFirmwarePatchModalComponent } from '@c8y/ngx-components/repository/firmware';
 import { RepositoryService, RepositoryType } from '@c8y/ngx-components/repository/shared';
 import { AddSoftwareModalComponent } from '@c8y/ngx-components/repository/software';
@@ -19,6 +19,7 @@ import {
   RepositoryGroup,
   RepositoryItem,
   RepositoryKind,
+  canSwitchTo,
   filterItems,
   groupItems,
   hubSummary,
@@ -27,11 +28,11 @@ import {
   toRepositoryItem,
 } from './repository-groups';
 import { HUB_ROOT } from './tabs.factory';
-import { syncMessage } from './text';
+import { PIN_STATUS, syncMessage } from './text';
 
 /** Pages fetched at most: 10 × 2000 items, far beyond a real repository. */
 const MAX_PAGES = 10;
-/** How many removals run at once; each one deletes an item and its versions. */
+/** How many removals or pin changes run at once; a removal deletes an item and its versions. */
 const CONCURRENCY = 4;
 
 /**
@@ -112,6 +113,16 @@ const CONCURRENCY = 4;
         </div>
         <div class="d-flex a-i-center gap-8 m-l-auto">
           <span class="text-muted small text-nowrap">{{ countText() }}</span>
+          @if (toPin().length) {
+            <button class="btn btn-default" type="button" [disabled]="busy()" (click)="setMode('pinned', toPin())" [title]="'Keep the versions they have now' | translate">
+              {{ 'Pin' | translate }} ({{ toPin().length }})
+            </button>
+          }
+          @if (toUnpin().length) {
+            <button class="btn btn-default" type="button" [disabled]="busy()" (click)="setMode('follow', toUnpin())" [title]="'Add new versions from the owner automatically' | translate">
+              {{ 'Unpin' | translate }} ({{ toUnpin().length }})
+            </button>
+          }
           @if (selectedItems().length) {
             <button class="btn btn-danger" type="button" [disabled]="busy()" (click)="remove(selectedItems())">
               {{ 'Remove selected' | translate }} ({{ selectedItems().length }})
@@ -251,9 +262,9 @@ const CONCURRENCY = 4;
           <span class="tag tag--warning m-r-4" [title]="'New versions at the owner that are not in this tenant yet' | translate">{{ h.updates }} {{ (h.updates === 1 ? 'new version' : 'new versions') | translate }}</span>
         }
         @if (members.length === 1 && importOf(members[0]); as i) {
-          <a [routerLink]="packageLink(i)" [title]="hubTitle(members[0])">{{ modeLabel[i.mode] | translate }}</a>
+          <a [routerLink]="packageLink(i)" [title]="hubTitle(members[0])">{{ pinStatus[i.mode] | translate }}</a>
         } @else {
-          <span class="text-muted" [title]="members.length === 1 ? hubTitle(members[0]) : ''">{{ (h.mode ? modeLabel[h.mode] : 'From hub') | translate }}</span>
+          <span class="text-muted" [title]="members.length === 1 ? hubTitle(members[0]) : ''">{{ (h.mode ? pinStatus[h.mode] : 'From hub') | translate }}</span>
         }
       } @else {
         <span class="text-muted">{{ 'Local' | translate }}</span>
@@ -279,7 +290,7 @@ const CONCURRENCY = 4;
 export class InTenantComponent implements OnInit {
   readonly root = HUB_ROOT;
   readonly kindLabel = { software: 'Software', firmware: 'Firmware' } as const;
-  readonly modeLabel = { follow: 'Follow', pinned: 'Pinned', mixed: 'Follow and pinned' } as const;
+  readonly pinStatus = PIN_STATUS;
   readonly label = itemLabel;
 
   private repository = inject(RepositoryService);
@@ -327,6 +338,9 @@ export class InTenantComponent implements OnInit {
   /** Selected items that are still shown: a filter change hides, never acts on, the rest. */
   selectedItems = computed(() => this.shownItems().filter((i) => this.selected().has(i.id)));
   allSelected = computed(() => !!this.shownItems().length && this.selectedItems().length === this.shownItems().length);
+  /** Selected packages each button would change; local, withdrawn and already matching ones are left out. */
+  toPin = computed(() => canSwitchTo('pinned', this.selectedItems(), this.imports()));
+  toUnpin = computed(() => canSwitchTo('follow', this.selectedItems(), this.imports()));
   countText = computed(() => {
     const n = this.shownItems().length;
     const g = this.groups().length;
@@ -472,6 +486,44 @@ export class InTenantComponent implements OnInit {
       this.busy.set(false);
       await this.load();
     }
+  }
+
+  /** Pins or unpins packages. Unpinning asks first, because it adds versions to the tenant. */
+  async setMode(mode: ImportInfo['mode'], items: RepositoryItem[]) {
+    const pin = mode === 'pinned';
+    const n = items.length === 1 ? '1 package' : `${items.length} packages`;
+    if (!pin) {
+      try {
+        await this.modal.confirm(
+          'Unpin',
+          `Unpin ${n}? All versions the owner has and this tenant doesn't, older ones included, are added within a few minutes, and new ones from then on. Versions you removed from a package stay removed.`,
+          Status.INFO,
+          { ok: 'Unpin', cancel: 'Cancel' },
+        );
+      } catch {
+        return; // cancelled
+      }
+    }
+    this.busy.set(true);
+    let signedOut: unknown;
+    const results = await runLimited(items, CONCURRENCY, async (item) => {
+      if (signedOut) return { item, error: signedOut };
+      try {
+        await this.hub.updateImport(item.id, { mode });
+        return { item, error: null };
+      } catch (e) {
+        if (isSignedOut(e)) signedOut = e;
+        return { item, error: e ?? new Error('unknown error') };
+      }
+    });
+    this.busy.set(false);
+    const done = results.filter((r) => !r.error);
+    const failed = results.filter((r) => r.error);
+    // What failed stays selected, for another try.
+    this.select(done.map((r) => r.item), false);
+    if (done.length) this.alert.success(`${pin ? 'Pinned' : 'Unpinned'} ${done.length === 1 ? itemLabel(done[0].item) : `${done.length} packages`}.`);
+    if (failed.length) this.alert.danger(bulkErrorText(pin ? 'pin' : 'unpin', failed.map((r) => ({ label: itemLabel(r.item), error: r.error }))));
+    if (!signedOut) await this.load();
   }
 
   async remove(items: RepositoryItem[]) {

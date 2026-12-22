@@ -7,7 +7,7 @@ import { HubError, HubService, ImportInfo, PackageDetail } from './hub.service';
 import { StatusBadgeComponent } from './status-badge.component';
 import { HUB_ROOT } from './tabs.factory';
 import { confirmRemoveImport } from './remove-import';
-import { syncMessage } from './text';
+import { PIN_STATUS, syncMessage } from './text';
 
 /** One package: pick versions and add it, or update or remove it when this tenant has it. */
 @Component({
@@ -43,7 +43,7 @@ import { syncMessage } from './text';
                 {{ 'The owner withdrew or deleted this package. It stays in this tenant, but devices can no longer download it through the hub. You can keep it or remove it.' | translate }}
               } @else {
                 {{ 'This tenant is not subscribed to a catalog with this package, so it gets no new versions.' | translate }}
-                <a [routerLink]="['/', root, 'add']" [queryParams]="{ catalogs: 'open' }">{{ 'Manage catalogs' | translate }}</a>
+                <a [routerLink]="['/', root, 'catalogs']">{{ 'Manage catalogs' | translate }}</a>
               }
             </div>
           }
@@ -119,14 +119,14 @@ import { syncMessage } from './text';
         <div class="card-footer separator d-flex a-i-center gap-16 flex-wrap">
           @if (!unavailable()) {
           <fieldset class="d-flex gap-16 m-0">
-            <legend class="sr-only">{{ 'Update mode' | translate }}</legend>
+            <legend class="sr-only">{{ 'Pin status' | translate }}</legend>
             <label class="c8y-radio">
               <input type="radio" name="mode" value="pinned" [(ngModel)]="mode" />
-              <span></span><span>{{ 'Pinned: keep the selected versions' | translate }}</span>
+              <span></span><span>{{ pinStatus.pinned + ': keep the selected versions' | translate }}</span>
             </label>
             <label class="c8y-radio">
               <input type="radio" name="mode" value="follow" [(ngModel)]="mode" />
-              <span></span><span>{{ 'Follow: add new versions automatically' | translate }}</span>
+              <span></span><span>{{ pinStatus.follow + ': add new versions automatically' | translate }}</span>
             </label>
           </fieldset>
           }
@@ -157,6 +157,7 @@ export class PackageDetailComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   readonly root = HUB_ROOT;
+  readonly pinStatus = PIN_STATUS;
   readonly binaryLabel = { hub: 'Served by the hub', external: 'External URL', provided: 'Provided by the device' } as const;
 
   pkg = signal<PackageDetail | null>(null);
