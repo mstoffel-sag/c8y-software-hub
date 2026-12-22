@@ -4,10 +4,8 @@ import { Router, RouterLink } from '@angular/router';
 import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { PackageGroup, groupPackages, importCatalog, importable, packageKey, runLimited } from './browse-groups';
 import { bulkErrorText, isSignedOut } from './bulk-errors';
-import { CatalogsComponent } from './catalogs.component';
 import { HubError, HubService, PackageSummary } from './hub.service';
 import { StatusBadgeComponent } from './status-badge.component';
-import { onLinkParams } from './link-params';
 import { HUB_ROOT } from './tabs.factory';
 
 /** How many imports run at once; each one writes an item and its versions. */
@@ -22,12 +20,9 @@ const CONCURRENCY = 4;
 @Component({
   selector: 'hub-add-from-hub',
   standalone: true,
-  imports: [CoreModule, FormsModule, RouterLink, StatusBadgeComponent, CatalogsComponent],
+  imports: [CoreModule, FormsModule, RouterLink, StatusBadgeComponent],
   template: `
     <c8y-title>{{ 'Software hub' | translate }}</c8y-title>
-    @if (catalogsOpen()) {
-      <hub-catalogs class="d-block m-b-16" (changed)="reload()" (closed)="catalogsOpen.set(false)"></hub-catalogs>
-    }
     <div class="card content-fullpage">
       <div class="card-header separator d-flex a-i-center gap-8 flex-wrap">
         <div class="input-group input-group-search" style="max-width: 280px">
@@ -62,12 +57,9 @@ const CONCURRENCY = 4;
           </select>
         </div>
         <div class="d-flex a-i-center gap-16 m-l-auto">
-          <button class="btn btn-default" type="button" [class.active]="catalogsOpen()" [attr.aria-expanded]="catalogsOpen()" (click)="catalogsOpen.set(!catalogsOpen())">
-            {{ 'Manage catalogs' | translate }}
-          </button>
-          <label class="c8y-checkbox m-b-0" [title]="'New versions from the owner are added to this tenant without asking' | translate">
-            <input type="checkbox" [(ngModel)]="follow" [disabled]="!!working()" />
-            <span></span><span>{{ 'Keep up to date automatically' | translate }}</span>
+          <label class="c8y-checkbox m-b-0" [title]="'Pinned packages keep the versions they have now. Without this, new versions from the owner are added automatically.' | translate">
+            <input type="checkbox" [(ngModel)]="pin" [disabled]="!!working()" />
+            <span></span><span>{{ 'Pin added packages' | translate }}</span>
           </label>
           <button class="btn btn-primary" type="button" [disabled]="!!working() || !selectedPackages().length" (click)="addSelected()">
             @if (working(); as w) {
@@ -86,7 +78,9 @@ const CONCURRENCY = 4;
           [title]="'No packages yet' | translate"
           [subtitle]="'Subscribe to a catalog to see its packages here.' | translate"
           [horizontal]="false"
-        ></c8y-ui-empty-state>
+        >
+          <p><a class="btn btn-primary" [routerLink]="['/', root, 'catalogs']">{{ 'Manage catalogs' | translate }}</a></p>
+        </c8y-ui-empty-state>
       } @else {
         <table class="table table-striped hub-table">
           <thead>
@@ -212,7 +206,6 @@ export class AddFromHubComponent implements OnInit {
   private alert = inject(AlertService);
   private modal = inject(ModalService);
   private router = inject(Router);
-  private loaded = false;
   readonly root = HUB_ROOT;
   all = signal<PackageSummary[]>([]);
   loading = signal(true);
@@ -220,9 +213,8 @@ export class AddFromHubComponent implements OnInit {
   selected = signal(new Set<string>());
   expanded = signal(new Set<string>());
   working = signal<{ done: number; total: number } | null>(null);
-  /** Keep the added packages up to date automatically. */
-  follow = false;
-  catalogsOpen = signal(false);
+  /** Pin the added packages; otherwise new versions are added automatically. */
+  pin = true;
   private filter = signal({ q: '', show: 'new' as 'new' | 'all', catalog: '', kind: '', softwareType: '' });
 
   get q() { return this.filter().q; }
@@ -311,26 +303,13 @@ export class AddFromHubComponent implements OnInit {
     });
   }
 
-  private readLink = onLinkParams((params) => {
-    if (params.has('catalogs')) this.catalogsOpen.set(true);
-  });
-
-  async ngOnInit() {
-    this.readLink();
-    await this.load();
-    // Nothing to add without a subscription, so start with the catalogs.
-    if (this.loaded && !this.all().length) this.catalogsOpen.set(true);
-  }
-
-  /** Subscriptions changed in the panel. */
-  reload() {
+  ngOnInit() {
     return this.load();
   }
 
   private async load() {
     try {
       this.all.set((await this.hub.packages()).sort((a, b) => a.name.localeCompare(b.name)));
-      this.loaded = true;
     } catch (e) {
       this.alert.addServerFailure(e);
     } finally {
@@ -341,7 +320,7 @@ export class AddFromHubComponent implements OnInit {
   async addSelected() {
     const list = this.selectedPackages();
     if (!list.length) return;
-    const how = this.follow ? 'New versions are added automatically.' : 'They stay at the versions they have now until you update them.';
+    const how = this.pin ? 'They are pinned: they keep the versions they have now until you update or unpin them.' : 'They are not pinned: new versions are added automatically.';
     try {
       await this.modal.confirm(
         'Add to this tenant',
@@ -354,7 +333,7 @@ export class AddFromHubComponent implements OnInit {
     }
 
     const catalog = this.catalog;
-    const mode = this.follow ? 'follow' : 'pinned';
+    const mode = this.pin ? 'pinned' : 'follow';
     this.working.set({ done: 0, total: list.length });
     let signedOut: unknown;
     const results = await runLimited(list, CONCURRENCY, async (p) => {

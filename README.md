@@ -22,17 +22,18 @@ The hub picks its mode from the tenant it is deployed in:
 
 In both modes:
 
-- Catalogs, catalog subscriptions, pinned and follow imports (also merged into an existing item), binary download.
+- Catalogs, catalog subscriptions, pinned and unpinned imports (also merged into an existing item), binary download.
 - UI plugin `software-hub-ui` for Device Management, under Management > Software hub:
   - Every tenant gets **In this tenant**: its software and firmware, local and from the hub, in one list with one
     row per name and one tag per software type. "Needs attention" shows packages with new versions or withdrawn by
-    their owner. Packages are updated, synced and removed here. Device Management's own pages stay as they are.
-  - Subscribers get **Add from hub**: packages this tenant doesn't have yet, to add in bulk, pinned or kept up to
-    date automatically. Manage catalogs opens the catalog subscriptions above the list.
+    their owner. Packages are updated, pinned or unpinned, synced
+    and removed here, one or several at once. Device Management's own pages stay as they are.
+  - Subscribers get **Add from hub**: packages this tenant doesn't have yet, to add in bulk, pinned or not. **Catalogs**
+    has the catalog subscriptions.
   - Catalog owners get **Publish**: create, edit and delete catalogs, choose the subtenants they are
     offered to, publish packages, and see which tenants subscribed.
   - Imported items are labeled in the software and firmware repository.
-- Followed packages get new versions from a background sync every `HUB_SYNC_INTERVAL_SECONDS` (default 300);
+- A pinned package keeps its versions (`mode: "pinned"` in the API). One that isn't pinned (`"follow"`) gets new versions from a background sync every `HUB_SYNC_INTERVAL_SECONDS` (default 300);
   In this tenant and the package page have Sync now. Versions removed from an import stay removed.
 - Curation (platform mode): an enterprise can publish packages it imported from a management catalog offered to
   all tenants; its subtenants' devices download through two hops to the binary in management.

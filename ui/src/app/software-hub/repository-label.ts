@@ -6,6 +6,7 @@ import { Observable, filter, from, map, of, startWith, switchMap } from 'rxjs';
 import { HubService } from './hub.service';
 import { HubListMarker } from './list-marker';
 import { HUB_ROOT } from './tabs.factory';
+import { PIN_STATUS } from './text';
 
 const SOURCE = 'c8y_SoftwareHubSource';
 const ITEM_ROUTE = /^\/(software|firmware)\/(\d+)(?:[/?#]|$)/;
@@ -41,12 +42,13 @@ export class HubOriginState {
         <!-- A merged item is the tenant's own; only some of its versions came from the hub. -->
         {{ (o.merged ? 'Includes software hub versions' : 'From software hub') | translate }}
         @if (o.catalogName) { · {{ o.catalogName }} }
-        · {{ (o.mode === 'follow' ? 'Follow' : 'Pinned') | translate }}
+        · {{ pinStatus[o.mode] | translate }}
       </a>
     }
   `,
 })
 export class RepositoryLabelComponent {
+  readonly pinStatus = PIN_STATUS;
   readonly state = inject(HubOriginState);
   readonly root = HUB_ROOT;
 }

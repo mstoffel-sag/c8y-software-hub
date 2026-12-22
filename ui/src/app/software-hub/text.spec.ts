@@ -14,6 +14,7 @@ describe('syncMessage', () => {
     expect(m.type).toBe('warning');
     expect(m.text).toContain('not subscribed');
     expect(m.text).toContain('1 new version.');
+    expect(m.text).toContain('Catalogs tab');
   });
 
   it('warns about withdrawn packages and unreadable owners', () => {

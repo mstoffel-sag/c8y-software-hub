@@ -1,6 +1,6 @@
 import { IManagedObject } from '@c8y/client';
 import { ImportInfo } from './hub.service';
-import { RepositoryItem, filterItems, groupItems, hubSummary, needsAttention, splitPatches, toRepositoryItem } from './repository-groups';
+import { canSwitchTo, RepositoryItem, filterItems, groupItems, hubSummary, needsAttention, splitPatches, toRepositoryItem } from './repository-groups';
 
 const item = (over: Partial<RepositoryItem>): RepositoryItem => ({ id: '1', kind: 'software', name: 'tedge-command-plugin', versionCount: 1, legacy: false, ...over });
 const noFilter = { q: '', kind: '', softwareType: '', deviceType: '', origin: '' } as const;
@@ -124,5 +124,16 @@ describe('hubSummary', () => {
 
   it('shows a withdrawn item before the imports are loaded', () => {
     expect(hubSummary([item({ id: '1', hub: { ...hub, deprecated: true } })], new Map())).toEqual({ withdrawn: 1, updates: 0, mode: null });
+  });
+});
+
+describe('canSwitchTo', () => {
+  const info = (over: Partial<ImportInfo>) => ({ mode: 'pinned', ...over }) as ImportInfo;
+  const items = ['pinned', 'unpinned', 'withdrawn', 'local'].map((id) => ({ id, kind: 'software', name: id, versionCount: 1, legacy: false }) as RepositoryItem);
+  const imports = new Map([['pinned', info({})], ['unpinned', info({ mode: 'follow' })], ['withdrawn', info({ deprecated: true })]]);
+
+  it('leaves out local, withdrawn and already matching items', () => {
+    expect(canSwitchTo('follow', items, imports).map((i) => i.id)).toEqual(['pinned']);
+    expect(canSwitchTo('pinned', items, imports).map((i) => i.id)).toEqual(['unpinned']);
   });
 });

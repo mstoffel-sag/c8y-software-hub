@@ -19,6 +19,7 @@ export const softwareHubProviders = [
     { path: HUB_ROOT, pathMatch: 'full', canActivate: [hubStartGuard], children: [] },
     { path: `${HUB_ROOT}/in-tenant`, loadComponent: () => import('./software-hub/in-tenant.component').then((m) => m.InTenantComponent) },
     { path: `${HUB_ROOT}/add`, loadComponent: () => import('./software-hub/add-from-hub.component').then((m) => m.AddFromHubComponent) },
+    { path: `${HUB_ROOT}/catalogs`, loadComponent: () => import('./software-hub/catalogs.component').then((m) => m.CatalogsComponent) },
     { path: `${HUB_ROOT}/publish`, loadComponent: () => import('./software-hub/my-catalogs.component').then((m) => m.MyCatalogsComponent) },
     {
       path: `${HUB_ROOT}/publish/:id`,
@@ -33,7 +34,6 @@ export const softwareHubProviders = [
     { path: `${HUB_ROOT}/software`, canActivate: [movedTo('in-tenant', { kind: 'software' })], children: [] },
     { path: `${HUB_ROOT}/firmware`, canActivate: [movedTo('in-tenant', { kind: 'firmware' })], children: [] },
     { path: `${HUB_ROOT}/browse`, canActivate: [movedTo('add')], children: [] },
-    { path: `${HUB_ROOT}/catalogs`, canActivate: [movedTo('add', { catalogs: 'open' })], children: [] },
     { path: `${HUB_ROOT}/my-catalogs`, canActivate: [movedTo('publish')], children: [] },
     { path: `${HUB_ROOT}/my-catalogs/:id`, canActivate: [movedTo('publish')], children: [] },
   ]),
