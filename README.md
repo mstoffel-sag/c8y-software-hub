@@ -37,7 +37,8 @@ In both modes:
   longer download them through the hub.
 - Browse shows one row per package name, with one tag per software type (apk, apt, rpm). Tick rows to import
   them in bulk (Pin or Follow) or to remove their imports.
-- Management > Software repository shows the same grouping for local items; Standard list switches back.
+- Software hub > **Software** and **Firmware** list the tenant's own items with the same grouping and their hub status.
+  Device Management's own repository pages stay as they are.
 - Milestones 4 and 5 are not yet verified end to end; their OpenSpec changes stay open until they are.
 
 ## Build

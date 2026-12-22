@@ -6,7 +6,7 @@ import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-compone
 import { HubError, HubService, ImportInfo, PackageDetail } from './hub.service';
 import { StatusBadgeComponent } from './status-badge.component';
 import { HUB_ROOT } from './tabs.factory';
-import { versionsText } from './text';
+import { confirmRemoveImport } from './remove-import';
 
 /** One package: pick versions and import it, or change an existing import. */
 @Component({
@@ -115,6 +115,9 @@ import { versionsText } from './text';
           </fieldset>
           <div class="m-l-auto d-flex gap-8">
             @if (imp(); as i) {
+              @if (i.mode === 'follow') {
+                <button class="btn btn-default" type="button" [disabled]="busy()" (click)="sync(i)">{{ 'Sync now' | translate }}</button>
+              }
               <button class="btn btn-default" type="button" [disabled]="busy()" (click)="remove(i)">{{ 'Remove import' | translate }}</button>
               <button class="btn btn-primary" type="button" [disabled]="busy() || !changed()" (click)="save(i)">{{ 'Save changes' | translate }}</button>
             } @else {
@@ -250,15 +253,21 @@ export class PackageDetailComponent implements OnInit {
     }
   }
 
-  async remove(i: ImportInfo) {
-    const what = i.merged
-      ? `This removes ${versionsText(i.versions.length, 'hub version')} from "${i.name}". The item and its own versions stay.`
-      : `This deletes "${i.name}" and ${versionsText(i.versions.length, 'version')} from this tenant's repository. Devices can no longer install them.`;
+  async sync(i: ImportInfo) {
+    this.busy.set(true);
     try {
-      await this.modal.confirm('Remove import', what, Status.DANGER, { ok: 'Remove', cancel: 'Cancel' });
-    } catch {
-      return;
+      const r = await this.hub.syncImport(i.localId);
+      this.alert.success(r.added.length ? `${i.name}: added ${r.added.join(', ')}.` : `${i.name} is up to date.`);
+      await this.load();
+    } catch (e) {
+      this.alert.addServerFailure(e);
+    } finally {
+      this.busy.set(false);
     }
+  }
+
+  async remove(i: ImportInfo) {
+    if (!(await confirmRemoveImport(this.modal, i))) return;
     this.busy.set(true);
     try {
       await this.hub.removeImport(i.localId);

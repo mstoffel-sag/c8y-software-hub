@@ -1,10 +1,11 @@
 import { IManagedObject } from '@c8y/client';
-import { SoftwareItem, filterSoftware, groupSoftware, toSoftwareItem } from './repository-groups';
+import { ImportInfo } from './hub.service';
+import { RepositoryItem, filterItems, groupItems, hubSummary, splitPatches, toRepositoryItem } from './repository-groups';
 
-const item = (over: Partial<SoftwareItem>): SoftwareItem => ({ id: '1', name: 'tedge-command-plugin', versionCount: 1, legacy: false, ...over });
+const item = (over: Partial<RepositoryItem>): RepositoryItem => ({ id: '1', name: 'tedge-command-plugin', versionCount: 1, legacy: false, ...over });
 const noFilter = { q: '', softwareType: '', deviceType: '', origin: '' } as const;
 
-describe('toSoftwareItem', () => {
+describe('toRepositoryItem', () => {
   it('reads type, device type, versions and hub origin', () => {
     const mo = {
       id: 7,
@@ -14,7 +15,7 @@ describe('toSoftwareItem', () => {
       childAdditions: { references: [{}, {}] },
       c8y_SoftwareHubSource: { sourceId: '9', catalogId: 42, merged: false },
     } as unknown as IManagedObject;
-    expect(toSoftwareItem(mo)).toEqual({
+    expect(toRepositoryItem(mo)).toEqual({
       id: '7',
       name: 'gittyup',
       description: undefined,
@@ -27,27 +28,27 @@ describe('toSoftwareItem', () => {
   });
 
   it('prefers the children count over the references', () => {
-    expect(toSoftwareItem({ id: 1, name: 'a', childAdditions: { count: 3, references: [] } } as unknown as IManagedObject).versionCount).toBe(3);
+    expect(toRepositoryItem({ id: 1, name: 'a', childAdditions: { count: 3, references: [] } } as unknown as IManagedObject).versionCount).toBe(3);
   });
 
   it('treats an item with its own URL as legacy', () => {
-    expect(toSoftwareItem({ id: 1, name: 'old', url: 'https://x/a.deb' } as unknown as IManagedObject).legacy).toBe(true);
+    expect(toRepositoryItem({ id: 1, name: 'old', url: 'https://x/a.deb' } as unknown as IManagedObject).legacy).toBe(true);
   });
 });
 
-describe('groupSoftware', () => {
+describe('groupItems', () => {
   it('puts one name with several software types in one row, sorted by type', () => {
-    const groups = groupSoftware([item({ id: '1', softwareType: 'rpm' }), item({ id: '2', softwareType: 'apk' }), item({ id: '3', name: 'other' })]);
+    const groups = groupItems([item({ id: '1', softwareType: 'rpm' }), item({ id: '2', softwareType: 'apk' }), item({ id: '3', name: 'other' })]);
     expect(groups.map((g) => g.name)).toEqual(['tedge-command-plugin', 'other']);
     expect(groups[0].members.map((m) => m.softwareType)).toEqual(['apk', 'rpm']);
   });
 
   it('keeps two items of the same name and type as two members', () => {
-    expect(groupSoftware([item({ id: '1', softwareType: 'apt' }), item({ id: '2', softwareType: 'apt' })])[0].members).toHaveLength(2);
+    expect(groupItems([item({ id: '1', softwareType: 'apt' }), item({ id: '2', softwareType: 'apt' })])[0].members).toHaveLength(2);
   });
 });
 
-describe('filterSoftware', () => {
+describe('filterItems', () => {
   const items = [
     item({ id: '1', softwareType: 'apt', hub: { catalogId: '42', merged: false, deprecated: false } }),
     item({ id: '2', softwareType: 'apk' }),
@@ -55,15 +56,48 @@ describe('filterSoftware', () => {
   ];
 
   it('filters single items, so a type filter leaves that type in the row', () => {
-    expect(filterSoftware(items, { ...noFilter, softwareType: 'apk' }).map((i) => i.id)).toEqual(['2']);
+    expect(filterItems(items, { ...noFilter, softwareType: 'apk' }).map((i) => i.id)).toEqual(['2']);
   });
 
   it('separates local items from hub items', () => {
-    expect(filterSoftware(items, { ...noFilter, origin: 'hub' }).map((i) => i.id)).toEqual(['1']);
-    expect(filterSoftware(items, { ...noFilter, origin: 'local' }).map((i) => i.id)).toEqual(['2', '3']);
+    expect(filterItems(items, { ...noFilter, origin: 'hub' }).map((i) => i.id)).toEqual(['1']);
+    expect(filterItems(items, { ...noFilter, origin: 'local' }).map((i) => i.id)).toEqual(['2', '3']);
   });
 
   it('searches name and description, any case', () => {
-    expect(filterSoftware(items, { ...noFilter, q: 'FLOW' }).map((i) => i.id)).toEqual(['3']);
+    expect(filterItems(items, { ...noFilter, q: 'FLOW' }).map((i) => i.id)).toEqual(['3']);
+  });
+});
+
+describe('splitPatches', () => {
+  it('counts firmware patches apart from base versions', () => {
+    const patch = { c8y_Patch: { dependency: '1.0' }, additionParents: { references: [{ managedObject: { id: 1 } }] } } as unknown as IManagedObject;
+    const [a, b] = splitPatches([item({ id: '1', versionCount: 3 }), item({ id: '2', versionCount: 2 })], [patch, patch]);
+    expect([a.versionCount, a.patchCount]).toEqual([1, 2]);
+    expect([b.versionCount, b.patchCount]).toEqual([2, undefined]);
+  });
+});
+
+describe('hubSummary', () => {
+  const hub = { catalogId: '42', merged: false, deprecated: false };
+  const info = (over: Partial<ImportInfo>) => ({ mode: 'pinned', updatesAvailable: 0, ...over }) as ImportInfo;
+
+  it('is null for a row of local items', () => {
+    expect(hubSummary([item({})], new Map())).toBeNull();
+  });
+
+  it('adds up updates and reports mixed modes', () => {
+    const members = [item({ id: '1', hub }), item({ id: '2', hub }), item({ id: '3' })];
+    const imports = new Map([['1', info({ updatesAvailable: 2 })], ['2', info({ mode: 'follow', updatesAvailable: 1 })]]);
+    expect(hubSummary(members, imports)).toEqual({ withdrawn: 0, updates: 3, mode: 'mixed' });
+  });
+
+  it('does not offer updates of a withdrawn package', () => {
+    const imports = new Map([['1', info({ deprecated: true, updatesAvailable: 2 })]]);
+    expect(hubSummary([item({ id: '1', hub })], imports)).toEqual({ withdrawn: 1, updates: 0, mode: 'pinned' });
+  });
+
+  it('shows a withdrawn item before the imports are loaded', () => {
+    expect(hubSummary([item({ id: '1', hub: { ...hub, deprecated: true } })], new Map())).toEqual({ withdrawn: 1, updates: 0, mode: null });
   });
 });

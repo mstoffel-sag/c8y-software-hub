@@ -1,10 +1,10 @@
 import { DatePipe } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
+import { AlertService, CoreModule, ModalService } from '@c8y/ngx-components';
 import { HubService, ImportInfo } from './hub.service';
 import { HUB_ROOT } from './tabs.factory';
-import { versionsText } from './text';
+import { confirmRemoveImport } from './remove-import';
 
 /** Local packages that came from the hub. */
 @Component({
@@ -124,14 +124,7 @@ export class ImportedComponent implements OnInit {
   }
 
   async remove(i: ImportInfo) {
-    const what = i.merged
-      ? `This removes ${versionsText(i.versions.length, 'hub version')} from "${i.name}". The item and its own versions stay.`
-      : `This deletes "${i.name}" and ${versionsText(i.versions.length, 'version')} from this tenant's repository. Devices can no longer install them.`;
-    try {
-      await this.modal.confirm('Remove import', what, Status.DANGER, { ok: 'Remove', cancel: 'Cancel' });
-    } catch {
-      return;
-    }
+    if (!(await confirmRemoveImport(this.modal, i))) return;
     this.busy.set(i.localId);
     try {
       await this.hub.removeImport(i.localId);

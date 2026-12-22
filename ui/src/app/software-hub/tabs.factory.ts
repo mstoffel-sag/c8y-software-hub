@@ -7,8 +7,8 @@ export const HUB_ROOT = 'software-hub';
 
 /**
  * Tabs of the Software hub view. A catalog owner gets My catalogs; a subscriber gets Browse, Catalogs and
- * Imported. In platform mode an enterprise tenant is both. Older hubs don't send `subscriber`, so it
- * defaults to "not an owner".
+ * Imported; both get Software and Firmware. In platform mode an enterprise tenant is both. Older hubs don't
+ * send `subscriber`, so it defaults to "not an owner".
  */
 @Injectable()
 export class SoftwareHubTabFactory implements TabFactory {
@@ -27,6 +27,11 @@ export class SoftwareHubTabFactory implements TabFactory {
         { path: `${HUB_ROOT}/imported`, label: gettext('Imported'), icon: 'download', priority: 10 } as Tab,
       );
     }
+    // The tenant's own repository items, for owners and subscribers
+    tabs.push(
+      { path: `${HUB_ROOT}/software`, label: gettext('Software'), icon: 'c8y-tools', priority: 8 } as Tab,
+      { path: `${HUB_ROOT}/firmware`, label: gettext('Firmware'), icon: 'c8y-firmware', priority: 6 } as Tab,
+    );
     return tabs;
   }
 }
