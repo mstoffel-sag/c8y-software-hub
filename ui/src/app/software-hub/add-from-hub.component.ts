@@ -1,30 +1,41 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
-import { PackageGroup, groupPackages, importCatalog, importable, packageKey, removable, runLimited } from './browse-groups';
+import { PackageGroup, groupPackages, importCatalog, importable, packageKey, runLimited } from './browse-groups';
+import { CatalogsComponent } from './catalogs.component';
 import { HubError, HubService, PackageSummary } from './hub.service';
 import { StatusBadgeComponent } from './status-badge.component';
+import { onLinkParams } from './link-params';
 import { HUB_ROOT } from './tabs.factory';
 
-/** How many imports or removals run at once; each one writes or deletes an item and its versions. */
+/** How many imports run at once; each one writes an item and its versions. */
 const CONCURRENCY = 4;
 
 /**
- * Packages from all subscribed catalogs, filtered on the client: one catalog holds tens, not thousands.
+ * What this tenant can still get: packages from all subscribed catalogs, without the ones it has unless
+ * the user asks for all. Filtered on the client: one catalog holds tens, not thousands.
+ * Adding is all this tab does; updates and removal are on In this tenant.
  * Packages with the same owner, kind and name are one row, with one entry per software type.
  */
 @Component({
-  selector: 'hub-browse',
+  selector: 'hub-add-from-hub',
   standalone: true,
-  imports: [CoreModule, FormsModule, RouterLink, StatusBadgeComponent],
+  imports: [CoreModule, FormsModule, RouterLink, StatusBadgeComponent, CatalogsComponent],
   template: `
     <c8y-title>{{ 'Software hub' | translate }}</c8y-title>
+    @if (catalogsOpen()) {
+      <hub-catalogs class="d-block m-b-16" (changed)="reload()" (closed)="catalogsOpen.set(false)"></hub-catalogs>
+    }
     <div class="card content-fullpage">
       <div class="card-header separator d-flex a-i-center gap-8 flex-wrap">
         <div class="input-group input-group-search" style="max-width: 280px">
           <input type="search" class="form-control" [placeholder]="'Search packages' | translate" [(ngModel)]="q" [attr.aria-label]="'Search packages' | translate" />
           <span class="input-group-addon"><i c8yIcon="search"></i></span>
+        </div>
+        <div class="btn-group" role="group" [attr.aria-label]="'Show' | translate">
+          <button class="btn btn-default" type="button" [class.active]="show === 'new'" [attr.aria-pressed]="show === 'new'" (click)="show = 'new'">{{ 'Not added yet' | translate }}</button>
+          <button class="btn btn-default" type="button" [class.active]="show === 'all'" [attr.aria-pressed]="show === 'all'" (click)="show = 'all'">{{ 'All' | translate }}</button>
         </div>
         <div class="c8y-select-wrapper" style="max-width: 220px">
           <select class="form-control" [(ngModel)]="catalog" [attr.aria-label]="'Catalog' | translate">
@@ -49,25 +60,19 @@ const CONCURRENCY = 4;
             }
           </select>
         </div>
-        <div class="d-flex a-i-center gap-8 m-l-auto">
-          <div class="c8y-select-wrapper" style="max-width: 160px">
-            <select class="form-control" [(ngModel)]="mode" [disabled]="!!working()" [attr.aria-label]="'Import mode' | translate">
-              <option value="pinned">{{ 'Pin versions' | translate }}</option>
-              <option value="follow">{{ 'Follow new versions' | translate }}</option>
-            </select>
-          </div>
-          <button class="btn btn-default" type="button" [disabled]="!!working() || !selectedRemovable().length" (click)="removeSelected()">
-            @if (working()?.action === 'remove') {
-              {{ 'Removing' | translate }} {{ working()!.done }}/{{ working()!.total }}
-            } @else {
-              {{ 'Remove selected' | translate }} ({{ selectedRemovable().length }})
-            }
+        <div class="d-flex a-i-center gap-16 m-l-auto">
+          <button class="btn btn-default" type="button" [class.active]="catalogsOpen()" [attr.aria-expanded]="catalogsOpen()" (click)="catalogsOpen.set(!catalogsOpen())">
+            {{ 'Manage catalogs' | translate }}
           </button>
-          <button class="btn btn-primary" type="button" [disabled]="!!working() || !selectedImportable().length" (click)="importSelected()">
-            @if (working()?.action === 'import') {
-              {{ 'Importing' | translate }} {{ working()!.done }}/{{ working()!.total }}
+          <label class="c8y-checkbox m-b-0" [title]="'New versions from the owner are added to this tenant without asking' | translate">
+            <input type="checkbox" [(ngModel)]="follow" [disabled]="!!working()" />
+            <span></span><span>{{ 'Keep up to date automatically' | translate }}</span>
+          </label>
+          <button class="btn btn-primary" type="button" [disabled]="!!working() || !selectedPackages().length" (click)="addSelected()">
+            @if (working(); as w) {
+              {{ 'Adding' | translate }} {{ w.done }}/{{ w.total }}
             } @else {
-              {{ 'Import selected' | translate }} ({{ selectedImportable().length }})
+              {{ 'Add to this tenant' | translate }} ({{ selectedPackages().length }})
             }
           </button>
         </div>
@@ -78,7 +83,7 @@ const CONCURRENCY = 4;
         <c8y-ui-empty-state
           icon="search"
           [title]="'No packages yet' | translate"
-          [subtitle]="'Subscribe to a catalog on the Catalogs tab to see its packages here.' | translate"
+          [subtitle]="'Subscribe to a catalog to see its packages here.' | translate"
           [horizontal]="false"
         ></c8y-ui-empty-state>
       } @else {
@@ -91,7 +96,7 @@ const CONCURRENCY = 4;
                     type="checkbox"
                     [checked]="allShownSelected()"
                     [indeterminate]="someShownSelected() && !allShownSelected()"
-                    [disabled]="!!working() || !shownPackages().length"
+                    [disabled]="!!working() || !canSelectAny()"
                     (change)="toggleAll($any($event.target).checked)"
                     [attr.aria-label]="'Select all shown packages' | translate"
                   />
@@ -100,11 +105,12 @@ const CONCURRENCY = 4;
               </th>
               <th>{{ 'Name' | translate }}</th>
               <th>{{ 'Catalog' | translate }}</th>
-              <th>{{ 'Kind' | translate }}</th>
-              <th>{{ 'Software type' | translate }}</th>
+              <th>{{ 'Type' | translate }}</th>
               <th>{{ 'Device type' | translate }}</th>
               <th>{{ 'Latest version' | translate }}</th>
-              <th>{{ 'Status' | translate }}</th>
+              @if (show === 'all') {
+                <th>{{ 'Status' | translate }}</th>
+              }
             </tr>
           </thead>
           <tbody>
@@ -116,7 +122,7 @@ const CONCURRENCY = 4;
                       type="checkbox"
                       [checked]="groupSelected(g) === 'all'"
                       [indeterminate]="groupSelected(g) === 'some'"
-                      [disabled]="!!working()"
+                      [disabled]="!!working() || !groupCanAdd(g)"
                       (change)="toggleGroup(g, $any($event.target).checked)"
                       [attr.aria-label]="g.name"
                     />
@@ -145,13 +151,15 @@ const CONCURRENCY = 4;
                   }
                 </td>
                 <td>{{ names(g.catalogs) }}</td>
-                <td>{{ g.kind | translate }}</td>
                 <td>
+                  {{ (g.kind === 'software' ? 'Software' : 'Firmware') | translate }}
                   @for (m of g.members; track m.sourceId) {
-                    <a class="tag m-r-4" [class]="typeTagClass(m)" [routerLink]="detailLink(m)" [title]="typeTitle(m)">{{ m.softwareType || '–' }}</a>
+                    @if (m.softwareType) {
+                      <a class="m-l-4" [class]="typeTagClass(m)" [routerLink]="detailLink(m)" [title]="typeTitle(m)">{{ m.softwareType }}</a>
+                    }
                   }
                 </td>
-                <td>{{ g.deviceTypes.join(', ') || '–' }}</td>
+                <td class="text-nowrap">{{ g.deviceTypes.join(', ') || '–' }}</td>
                 <td>
                   @if (g.members.length === 1) {
                     {{ g.members[0].latestVersion || '–' }} <span class="text-muted small">({{ versionCounts(g.members[0]) }})</span>
@@ -159,18 +167,20 @@ const CONCURRENCY = 4;
                     {{ latestVersions(g) }}
                   }
                 </td>
-                <td><hub-status-badge [status]="g.status"></hub-status-badge></td>
+                @if (show === 'all') {
+                  <td><hub-status-badge [status]="g.status"></hub-status-badge></td>
+                }
               </tr>
               @if (g.members.length > 1 && expanded().has(g.key)) {
                 @for (m of g.members; track m.sourceId) {
                   <tr class="hub-member-row">
                     <td></td>
-                    <td colspan="3" class="p-l-24">
+                    <td colspan="2" class="p-l-24">
                       <label class="c8y-checkbox d-inline-flex a-i-center gap-8">
                         <input
                           type="checkbox"
                           [checked]="selected().has(key(m))"
-                          [disabled]="!!working()"
+                          [disabled]="!!working() || !canAdd(m)"
                           (change)="toggle(m, $any($event.target).checked)"
                           [attr.aria-label]="g.name + ' ' + (m.softwareType ?? '')"
                         />
@@ -181,12 +191,14 @@ const CONCURRENCY = 4;
                     <td>{{ m.softwareType || '–' }}</td>
                     <td>{{ m.deviceType || '–' }}</td>
                     <td>{{ m.latestVersion || '–' }} <span class="text-muted small">({{ versionCounts(m) }})</span></td>
-                    <td><hub-status-badge [status]="m.status"></hub-status-badge></td>
+                    @if (show === 'all') {
+                      <td><hub-status-badge [status]="m.status"></hub-status-badge></td>
+                    }
                   </tr>
                 }
               }
             } @empty {
-              <tr><td colspan="8" class="text-muted">{{ 'No package matches the filters.' | translate }}</td></tr>
+              <tr><td colspan="7" class="text-muted">{{ (nothingNew() ? 'This tenant already has every package from its catalogs.' : 'No package matches the filters.') | translate }}</td></tr>
             }
           </tbody>
         </table>
@@ -194,22 +206,28 @@ const CONCURRENCY = 4;
     </div>
   `,
 })
-export class BrowseComponent implements OnInit {
+export class AddFromHubComponent implements OnInit {
   private hub = inject(HubService);
   private alert = inject(AlertService);
   private modal = inject(ModalService);
+  private router = inject(Router);
+  private loaded = false;
   readonly root = HUB_ROOT;
   all = signal<PackageSummary[]>([]);
   loading = signal(true);
-  /** Package keys (owner|sourceId) picked for a bulk import or removal. */
+  /** Package keys (owner|sourceId) picked to add. */
   selected = signal(new Set<string>());
   expanded = signal(new Set<string>());
-  working = signal<{ action: 'import' | 'remove'; done: number; total: number } | null>(null);
-  mode: 'pinned' | 'follow' = 'pinned';
-  private filter = signal({ q: '', catalog: '', kind: '', softwareType: '' });
+  working = signal<{ done: number; total: number } | null>(null);
+  /** Keep the added packages up to date automatically. */
+  follow = false;
+  catalogsOpen = signal(false);
+  private filter = signal({ q: '', show: 'new' as 'new' | 'all', catalog: '', kind: '', softwareType: '' });
 
   get q() { return this.filter().q; }
   set q(q: string) { this.filter.update((f) => ({ ...f, q })); }
+  get show() { return this.filter().show; }
+  set show(show: 'new' | 'all') { this.filter.update((f) => ({ ...f, show })); }
   get catalog() { return this.filter().catalog; }
   set catalog(catalog: string) { this.filter.update((f) => ({ ...f, catalog })); }
   get kind() { return this.filter().kind; }
@@ -230,6 +248,7 @@ export class BrowseComponent implements OnInit {
     const q = f.q.trim().toLowerCase();
     return this.all().filter(
       (p) =>
+        (f.show === 'all' || importable(p)) &&
         (!q || p.name.toLowerCase().includes(q) || (p.description ?? '').toLowerCase().includes(q)) &&
         (!f.catalog || p.catalogs.some((c) => c.id === f.catalog)) &&
         (!f.kind || p.kind === f.kind) &&
@@ -237,26 +256,30 @@ export class BrowseComponent implements OnInit {
     );
   });
   shown = computed(() => groupPackages(this.shownPackages()));
+  private shownImportable = computed(() => this.shownPackages().filter(importable));
   /** Selected packages that are still shown: a filter change hides, never acts on, the rest. */
-  selectedPackages = computed(() => this.shownPackages().filter((p) => this.selected().has(packageKey(p))));
-  selectedImportable = computed(() => this.selectedPackages().filter(importable));
-  selectedRemovable = computed(() => this.selectedPackages().filter(removable));
-  allShownSelected = computed(() => !!this.shownPackages().length && this.selectedPackages().length === this.shownPackages().length);
+  selectedPackages = computed(() => this.shownImportable().filter((p) => this.selected().has(packageKey(p))));
+  allShownSelected = computed(() => !!this.shownImportable().length && this.selectedPackages().length === this.shownImportable().length);
+  nothingNew = computed(() => this.show === 'new' && !this.all().some(importable));
+  canSelectAny = computed(() => this.shownImportable().length > 0);
   someShownSelected = computed(() => this.selectedPackages().length > 0);
 
   readonly key = packageKey;
+  readonly canAdd = importable;
+  groupCanAdd = (g: PackageGroup) => g.members.some(importable);
   names = (list: { name: string }[]) => list.map((c) => c.name).join(', ');
   detailLink = (p: PackageSummary) => ['/', this.root, 'packages', p.ownerTenant, p.sourceId];
   versionCounts = (p: PackageSummary) => `${p.versionCount}${p.patchCount ? ` + ${p.patchCount} patches` : ''}`;
   latestVersions = (g: PackageGroup) => [...new Set(g.members.map((m) => m.latestVersion || '–'))].join(', ');
   typeTagClass = (p: PackageSummary) =>
-    'tag ' + ({ imported: 'tag--success', update_available: 'tag--warning', not_imported: 'tag--default' } as const)[p.status];
+    'tag m-l-4 ' + ({ imported: 'tag--success', update_available: 'tag--warning', not_imported: 'tag--default' } as const)[p.status];
   typeTitle = (p: PackageSummary) =>
-    `${p.softwareType ?? ''} ${p.latestVersion ?? ''}: ${({ imported: 'imported', update_available: 'update available', not_imported: 'not imported' } as const)[p.status]}`;
+    `${p.softwareType ?? ''} ${p.latestVersion ?? ''}: ${({ imported: 'in this tenant', update_available: 'in this tenant, new versions available', not_imported: 'not added yet' } as const)[p.status]}`;
 
   groupSelected(g: PackageGroup): 'all' | 'some' | 'none' {
-    const n = g.members.filter((m) => this.selected().has(packageKey(m))).length;
-    return !n ? 'none' : n === g.members.length ? 'all' : 'some';
+    const members = g.members.filter(importable);
+    const n = members.filter((m) => this.selected().has(packageKey(m))).length;
+    return !n ? 'none' : n === members.length ? 'all' : 'some';
   }
 
   toggle(p: PackageSummary, on: boolean) {
@@ -264,11 +287,11 @@ export class BrowseComponent implements OnInit {
   }
 
   toggleGroup(g: PackageGroup, on: boolean) {
-    this.setSelected(g.members, on);
+    this.setSelected(g.members.filter(importable), on);
   }
 
   toggleAll(on: boolean) {
-    this.setSelected(this.shownPackages(), on);
+    this.setSelected(this.shownImportable(), on);
   }
 
   toggleExpanded(g: PackageGroup) {
@@ -287,13 +310,26 @@ export class BrowseComponent implements OnInit {
     });
   }
 
+  private readLink = onLinkParams((params) => {
+    if (params.has('catalogs')) this.catalogsOpen.set(true);
+  });
+
   async ngOnInit() {
+    this.readLink();
     await this.load();
+    // Nothing to add without a subscription, so start with the catalogs.
+    if (this.loaded && !this.all().length) this.catalogsOpen.set(true);
+  }
+
+  /** Subscriptions changed in the panel. */
+  reload() {
+    return this.load();
   }
 
   private async load() {
     try {
       this.all.set((await this.hub.packages()).sort((a, b) => a.name.localeCompare(b.name)));
+      this.loaded = true;
     } catch (e) {
       this.alert.addServerFailure(e);
     } finally {
@@ -301,36 +337,38 @@ export class BrowseComponent implements OnInit {
     }
   }
 
-  async importSelected() {
-    const list = this.selectedImportable();
+  async addSelected() {
+    const list = this.selectedPackages();
     if (!list.length) return;
-    const how = this.mode === 'follow' ? 'and follow their new versions' : 'pinned to the versions they have now';
+    const how = this.follow ? 'New versions are added automatically.' : 'They stay at the versions they have now until you update them.';
     try {
       await this.modal.confirm(
-        'Import packages',
-        `Import ${list.length === 1 ? '1 package' : `${list.length} packages`} with all their versions, ${how}? Packages that already exist in this tenant's repository under the same name are skipped; open them to add the hub versions.`,
+        'Add to this tenant',
+        `Add ${list.length === 1 ? '1 package' : `${list.length} packages`} with all versions? ${how} Packages this tenant already has under the same name are skipped; open them here to combine them with the hub versions.`,
         Status.INFO,
-        { ok: 'Import', cancel: 'Cancel' },
+        { ok: 'Add', cancel: 'Cancel' },
       );
     } catch {
       return; // cancelled
     }
 
     const catalog = this.catalog;
-    const mode = this.mode;
-    this.working.set({ action: 'import', done: 0, total: list.length });
+    const mode = this.follow ? 'follow' : 'pinned';
+    this.working.set({ done: 0, total: list.length });
     const results = await runLimited(list, CONCURRENCY, async (p) => {
       let outcome: 'imported' | 'exists' | 'failed';
       let error = '';
+      let localId = '';
       try {
-        await this.hub.importPackage({ ownerTenant: p.ownerTenant, sourceId: p.sourceId, catalogId: importCatalog(p, catalog), mode, versions: 'all' });
+        const added = await this.hub.importPackage({ ownerTenant: p.ownerTenant, sourceId: p.sourceId, catalogId: importCatalog(p, catalog), mode, versions: 'all' });
+        localId = added.localId;
         outcome = 'imported';
       } catch (e) {
         outcome = e instanceof HubError && e.status === 409 ? 'exists' : 'failed';
         error = e instanceof Error ? e.message : String(e);
       }
       this.working.update((s) => s && { ...s, done: s.done + 1 });
-      return { p, outcome, error };
+      return { p, outcome, error, localId };
     });
     this.working.set(null);
 
@@ -339,54 +377,18 @@ export class BrowseComponent implements OnInit {
     const exists = results.filter((r) => r.outcome === 'exists');
     const failed = results.filter((r) => r.outcome === 'failed');
     this.setSelected(done.map((r) => r.p), false);
-    if (done.length) this.alert.success(`Imported ${done.length === 1 ? '1 package' : `${done.length} packages`}.`);
+    if (done.length) this.alert.success(`Added ${done.length === 1 ? '1 package' : `${done.length} packages`}.`);
     if (exists.length) {
-      this.alert.warning(`Skipped ${exists.length === 1 ? '1 package that already exists' : `${exists.length} packages that already exist`} in this tenant: ${exists.map((r) => label(r.p)).join(', ')}. Open a package to add the hub versions to the existing item.`);
+      this.alert.warning(`Skipped ${exists.length === 1 ? '1 package that already exists' : `${exists.length} packages that already exist`} in this tenant under the same name: ${exists.map((r) => label(r.p)).join(', ')}. Open a package here to combine it with the hub versions.`);
     }
     if (failed.length) {
-      this.alert.danger(`Could not import ${failed.length === 1 ? '1 package' : `${failed.length} packages`}: ${failed.map((r) => `${label(r.p)}: ${r.error}`).join('; ')}`);
+      this.alert.danger(`Could not add ${failed.length === 1 ? '1 package' : `${failed.length} packages`}: ${failed.map((r) => `${label(r.p)}: ${r.error}`).join('; ')}`);
     }
-    await this.load();
+    this.hub.justAdded.set(done.map((r) => r.localId));
+    // Stay here when something needs a look; the added packages still show as Just added over there.
+    if (done.length === results.length) await this.router.navigate(['/', this.root, 'in-tenant']);
+    else await this.load();
   }
 
   private label = (p: PackageSummary) => `${p.name}${p.softwareType ? ` (${p.softwareType})` : ''}`;
-
-  /** Removes the imports of the selected packages, like Remove on the Imported tab. */
-  async removeSelected() {
-    const list = this.selectedRemovable();
-    if (!list.length) return;
-    const n = list.length === 1 ? '1 imported package' : `${list.length} imported packages`;
-    try {
-      await this.modal.confirm(
-        'Remove imports',
-        `Remove ${n} and their hub versions from this tenant's repository? Devices can no longer install them. Items that existed before the import keep their own versions.`,
-        Status.DANGER,
-        { ok: 'Remove', cancel: 'Cancel' },
-      );
-    } catch {
-      return; // cancelled
-    }
-
-    this.working.set({ action: 'remove', done: 0, total: list.length });
-    const results = await runLimited(list, CONCURRENCY, async (p) => {
-      let error = '';
-      try {
-        await this.hub.removeImport(p.localId!);
-      } catch (e) {
-        error = e instanceof Error ? e.message : String(e);
-      }
-      this.working.update((s) => s && { ...s, done: s.done + 1 });
-      return { p, error };
-    });
-    this.working.set(null);
-
-    const done = results.filter((r) => !r.error);
-    const failed = results.filter((r) => r.error);
-    this.setSelected(done.map((r) => r.p), false);
-    if (done.length) this.alert.success(`Removed ${done.length === 1 ? '1 package' : `${done.length} packages`}.`);
-    if (failed.length) {
-      this.alert.danger(`Could not remove ${failed.length === 1 ? '1 package' : `${failed.length} packages`}: ${failed.map((r) => `${this.label(r.p)}: ${r.error}`).join('; ')}`);
-    }
-    await this.load();
-  }
 }

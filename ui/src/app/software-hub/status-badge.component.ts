@@ -3,10 +3,10 @@ import { CoreModule } from '@c8y/ngx-components';
 import { GroupStatus } from './browse-groups';
 
 const LABELS: Record<GroupStatus, [string, string]> = {
-  not_imported: ['Not imported', 'tag--default'],
-  imported: ['Imported', 'tag--success'],
-  partly_imported: ['Partly imported', 'tag--info'],
-  update_available: ['Update available', 'tag--warning'],
+  not_imported: ['Not added', 'tag--default'],
+  imported: ['In this tenant', 'tag--success'],
+  partly_imported: ['Partly in this tenant', 'tag--info'],
+  update_available: ['New versions', 'tag--warning'],
 };
 
 @Component({

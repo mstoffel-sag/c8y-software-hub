@@ -1,14 +1,14 @@
 import { Injectable, inject } from '@angular/core';
-import { Router } from '@angular/router';
+import { CanActivateFn, Params, Router } from '@angular/router';
 import { Tab, TabFactory, gettext } from '@c8y/ngx-components';
-import { HubService } from './hub.service';
+import { HubService, OwnerInfo } from './hub.service';
 
 export const HUB_ROOT = 'software-hub';
 
 /**
- * Tabs of the Software hub view. A catalog owner gets My catalogs; a subscriber gets Browse, Catalogs and
- * Imported. In platform mode an enterprise tenant is both. Older hubs don't send `subscriber`, so it
- * defaults to "not an owner".
+ * Tabs of the Software hub: In this tenant for everyone, Add from hub for tenants that can subscribe to
+ * catalogs, Publish for catalog owners. In platform mode an enterprise tenant has all three. Older hubs
+ * don't send `subscriber`, so it defaults to "not an owner".
  */
 @Injectable()
 export class SoftwareHubTabFactory implements TabFactory {
@@ -18,23 +18,24 @@ export class SoftwareHubTabFactory implements TabFactory {
   async get(): Promise<Tab[]> {
     if (!this.router.url.startsWith(`/${HUB_ROOT}/`)) return [];
     const info = await this.hub.owner();
-    const tabs: Tab[] = [];
-    if (info.owner) tabs.push({ path: `${HUB_ROOT}/my-catalogs`, label: gettext('My catalogs'), icon: 'book', priority: 40 } as Tab);
-    if (info.subscriber ?? !info.owner) {
-      tabs.push(
-        { path: `${HUB_ROOT}/browse`, label: gettext('Browse'), icon: 'search', priority: 30 } as Tab,
-        { path: `${HUB_ROOT}/catalogs`, label: gettext('Catalogs'), icon: 'book', priority: 20 } as Tab,
-        { path: `${HUB_ROOT}/imported`, label: gettext('Imported'), icon: 'download', priority: 10 } as Tab,
-      );
-    }
+    const tabs: Tab[] = [{ path: `${HUB_ROOT}/in-tenant`, label: gettext('In this tenant'), icon: 'c8y-tools', priority: 30 } as Tab];
+    if (isSubscriber(info)) tabs.push({ path: `${HUB_ROOT}/add`, label: gettext('Add from hub'), icon: 'cloud-download', priority: 20 } as Tab);
+    if (info.owner) tabs.push({ path: `${HUB_ROOT}/publish`, label: gettext('Publish'), icon: 'book', priority: 10 } as Tab);
     return tabs;
   }
 }
 
-/** Opens My catalogs for an owner and Browse for everyone else. */
+const isSubscriber = (info: OwnerInfo) => info.subscriber ?? !info.owner;
+
+/** Opens Publish for a tenant that only owns catalogs, and In this tenant for everyone else. */
 export const hubStartGuard = async () => {
-  const hub = inject(HubService);
   const router = inject(Router);
-  const { owner } = await hub.owner();
-  return router.parseUrl(`/${HUB_ROOT}/${owner ? 'my-catalogs' : 'browse'}`);
+  const info = await inject(HubService).owner();
+  return router.createUrlTree(['/', HUB_ROOT, isSubscriber(info) ? 'in-tenant' : 'publish']);
 };
+
+/** Sends links to the tabs of 0.5.1 and older to where their content is now. */
+export const movedTo =
+  (path: string, queryParams: Params = {}): CanActivateFn =>
+  (route) =>
+    inject(Router).createUrlTree(['/', HUB_ROOT, path, ...(route.params['id'] ? [route.params['id']] : [])], { queryParams });

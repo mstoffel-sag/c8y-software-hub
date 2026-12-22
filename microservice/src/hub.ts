@@ -671,6 +671,8 @@ export interface SyncResult {
   localId: string;
   added: string[];
   deprecated: boolean;
+  /** The owner still offers the package, but the tenant is not subscribed to a catalog it is in, so follow adds nothing. */
+  notSubscribed?: boolean;
 }
 
 const LAST_SYNC_WRITE_MS = 60 * 60_000;
@@ -679,39 +681,44 @@ const LAST_SYNC_WRITE_MS = 60 * 60_000;
  * Brings one import up to date. A followed package gets every new version the owner added, as long as
  * the tenant is still subscribed to a catalog it is in; pinned ones never change. Both record whether the
  * owner withdrew the package (`deprecated`), so the repository can show it without asking the owner.
- * Writes only when something changed, plus `lastSync` at most once an hour.
+ * The background sync writes only when something changed, plus `lastSync` at most once an hour; a sync
+ * someone asked for (`manual`) always records its time.
  */
 export async function syncImport(
   ctx: CallerContext,
   imp: LocalImport,
   index: OfferIndex,
   accesses: Map<string, Access>,
+  manual = false,
 ): Promise<SyncResult> {
   const src = imp.item[SOURCE];
   const kind = kindOfItem(imp.item)!;
   const state = await sourceState(index, imp);
   const deprecated = !state.available;
   let added: SourceVersion[] = [];
+  let notSubscribed = false;
 
-  if (src.mode === "follow" && state.available && state.versions && state.item) {
+  if (src.mode === "follow" && state.available && state.item) {
     const access = accesses.get(String(src.ownerTenant));
     const subscribed = !!access && visibleCatalogs(state.item, access).length > 0;
-    const missing = new Set(missingVersions(imp, state.versions.map((v) => v.id)));
+    notSubscribed = !subscribed;
+    const versions = state.versions ?? [];
+    const missing = new Set(missingVersions(imp, versions.map((v) => v.id)));
     if (subscribed && missing.size) {
       const own = await localVersionNumbers(ctx, imp.item.id, kind); // merged items keep their own versions
-      added = state.versions.filter((v) => missing.has(v.id) && !own.has(v.version));
+      added = versions.filter((v) => missing.has(v.id) && !own.has(v.version));
       await createLocalVersions(ctx, imp.item.id, kind, String(src.ownerTenant), String(src.sourceId), added);
     }
   }
 
   const now = Date.now();
   const stale = now - Date.parse(src.lastSync ?? "") > LAST_SYNC_WRITE_MS;
-  if (added.length || deprecated !== (src.deprecated === true) || (src.mode === "follow" && stale)) {
+  if (manual || added.length || deprecated !== (src.deprecated === true) || (src.mode === "follow" && stale)) {
     await ctx.client.updateMo(imp.item.id, {
       [SOURCE]: { ...src, deprecated: deprecated || undefined, lastSync: new Date(now).toISOString() },
     });
   }
-  return { localId: imp.item.id, added: added.map((v) => v.version), deprecated };
+  return { localId: imp.item.id, added: added.map((v) => v.version), deprecated, notSubscribed: notSubscribed || undefined };
 }
 
 /** Syncs every import of a tenant. */
@@ -734,6 +741,6 @@ export async function syncAllImports(ctx: CallerContext): Promise<SyncResult[]> 
 export async function syncOne(ctx: CallerContext, localId: string) {
   const imp = await getLocalImport(ctx, localId);
   const [index, accesses] = await Promise.all([offerIndex(ctx.tenant), subscribedAccess(ctx)]);
-  const result = await syncImport(ctx, imp, index, accesses);
-  return { ...(await getImport(ctx, localId, index)), added: result.added };
+  const result = await syncImport(ctx, imp, index, accesses, true);
+  return { ...(await getImport(ctx, localId, index)), added: result.added, notSubscribed: result.notSubscribed };
 }

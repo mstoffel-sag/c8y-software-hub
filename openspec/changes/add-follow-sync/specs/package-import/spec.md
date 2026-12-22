@@ -40,6 +40,14 @@ version again SHALL take it out of the list.
 `POST /imports/{localId}/sync` SHALL sync one import at once with the caller's credentials and return
 the import with the versions it added.
 
+#### Scenario: Sync now with nothing new
+- **WHEN** a user presses Sync now and the owner has no new version
+- **THEN** the item's `lastSync` is the time of that sync and the user sees that it is up to date
+
+#### Scenario: Sync now without a subscription
+- **WHEN** a user presses Sync now on a followed import after unsubscribing from every catalog it is in
+- **THEN** nothing is added, the answer has `notSubscribed: true`, and the user is told to subscribe instead of "up to date"
+
 #### Scenario: Sync now
 - **WHEN** a user presses Sync now on a followed import with one new version at the owner
 - **THEN** the version is created and the response lists it in `added`

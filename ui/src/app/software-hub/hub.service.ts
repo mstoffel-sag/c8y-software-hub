@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { FetchClient } from '@c8y/client';
 
 const BASE = '/service/software-hub';
@@ -65,6 +65,13 @@ export interface ImportInfo {
   updatesAvailable?: number;
 }
 
+/** Answer of a sync: the import as it is now, and what the sync did. */
+export interface SyncOutcome extends ImportInfo {
+  added: string[];
+  /** Not subscribed to a catalog the package is in, so follow adds nothing. */
+  notSubscribed?: boolean;
+}
+
 export type OfferedTo = 'all' | string[];
 
 export interface OwnedCatalog extends Catalog {
@@ -102,6 +109,8 @@ export class HubError extends Error {
 export class HubService {
   private fetchClient = inject(FetchClient);
   private ownerInfo?: Promise<OwnerInfo>;
+  /** Local ids of the packages added last, so In this tenant can show just those. */
+  readonly justAdded = signal<string[]>([]);
 
   /** Whether this tenant owns catalogs. Cached; a failure (hub not reachable) counts as "not an owner". */
   owner(refresh = false): Promise<OwnerInfo> {
@@ -168,7 +177,7 @@ export class HubService {
 
   /** Brings a followed import up to date now instead of waiting for the background sync. */
   syncImport(localId: string) {
-    return this.call<ImportInfo & { added: string[] }>('POST', `/imports/${localId}/sync`);
+    return this.call<SyncOutcome>('POST', `/imports/${localId}/sync`);
   }
 
   removeImport(localId: string) {

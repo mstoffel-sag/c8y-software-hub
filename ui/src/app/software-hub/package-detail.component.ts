@@ -1,14 +1,15 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { HubError, HubService, ImportInfo, PackageDetail } from './hub.service';
 import { StatusBadgeComponent } from './status-badge.component';
 import { HUB_ROOT } from './tabs.factory';
-import { versionsText } from './text';
+import { confirmRemoveImport } from './remove-import';
+import { syncMessage } from './text';
 
-/** One package: pick versions and import it, or change an existing import. */
+/** One package: pick versions and add it, or update or remove it when this tenant has it. */
 @Component({
   selector: 'hub-package-detail',
   standalone: true,
@@ -18,7 +19,7 @@ import { versionsText } from './text';
     <!-- Breadcrumb items keep their first label, so re-create them per package. -->
     @for (p of pkg() ? [pkg()!] : []; track p.ownerTenant + p.sourceId) {
       <c8y-breadcrumb>
-        <c8y-breadcrumb-item icon="search" [label]="'Software hub' | translate" [path]="'/' + root + '/browse'"></c8y-breadcrumb-item>
+        <c8y-breadcrumb-item icon="cloud-download" [label]="(imp() ? 'In this tenant' : 'Add from hub') | translate" [path]="'/' + root + (imp() ? '/in-tenant' : '/add')"></c8y-breadcrumb-item>
         <c8y-breadcrumb-item [label]="p.name"></c8y-breadcrumb-item>
       </c8y-breadcrumb>
     }
@@ -28,27 +29,41 @@ import { versionsText } from './text';
       <div class="card">
         <div class="card-header separator d-flex a-i-center gap-8">
           <h4 class="card-title">{{ p.name }}</h4>
-          <hub-status-badge [status]="p.status"></hub-status-badge>
+          @if (!unavailable()) {
+            <hub-status-badge [status]="p.status"></hub-status-badge>
+          }
           @if (imp()?.merged) {
-            <span class="tag tag--info">{{ 'Merged into local item' | translate }}</span>
+            <span class="tag tag--info">{{ 'Combined with own versions' | translate }}</span>
           }
         </div>
         <div class="card-block">
+          @if (unavailable()) {
+            <div class="alert alert-warning" role="status">
+              @if (imp()?.deprecated) {
+                {{ 'The owner withdrew or deleted this package. It stays in this tenant, but devices can no longer download it through the hub. You can keep it or remove it.' | translate }}
+              } @else {
+                {{ 'This tenant is not subscribed to a catalog with this package, so it gets no new versions.' | translate }}
+                <a [routerLink]="['/', root, 'add']" [queryParams]="{ catalogs: 'open' }">{{ 'Manage catalogs' | translate }}</a>
+              }
+            </div>
+          }
           @if (p.description) {
             <p>{{ p.description }}</p>
           }
           <dl class="dl-horizontal hub-details">
             <dt>{{ 'Kind' | translate }}</dt><dd>{{ p.kind | translate }}</dd>
-            <dt>{{ 'Software type' | translate }}</dt><dd>{{ p.softwareType || '–' }}</dd>
-            <dt>{{ 'Device type' | translate }}</dt><dd>{{ p.deviceType || ('Any' | translate) }}</dd>
-            <dt>{{ 'Catalogs' | translate }}</dt><dd>{{ catalogNames() }}</dd>
+            @if (!unavailable()) {
+              <dt>{{ 'Software type' | translate }}</dt><dd>{{ p.softwareType || '–' }}</dd>
+              <dt>{{ 'Device type' | translate }}</dt><dd>{{ p.deviceType || ('Any' | translate) }}</dd>
+              <dt>{{ 'Catalogs' | translate }}</dt><dd>{{ catalogNames() || '–' }}</dd>
+            }
             <dt>{{ 'Owner' | translate }}</dt><dd>{{ p.ownerTenant }}</dd>
             @if (p.curated) {
               <dt>{{ 'Curated' | translate }}</dt><dd>{{ 'Selected by the owner from a management catalog' | translate }}</dd>
             }
             @if (imp(); as i) {
               <dt>{{ 'Local item' | translate }}</dt>
-              <dd><a [routerLink]="['/', i.kind, i.localId]">{{ 'Open in repository' | translate }}</a></dd>
+              <dd><a [routerLink]="['/', i.kind, i.localId]">{{ 'Open item' | translate }}</a></dd>
             }
           </dl>
         </div>
@@ -61,7 +76,7 @@ import { versionsText } from './text';
             <tr>
               <th style="width: 40px">
                 <label class="c8y-checkbox">
-                  <input type="checkbox" [checked]="allSelected()" (change)="selectAll($any($event.target).checked)" [attr.aria-label]="'Select all versions' | translate" />
+                  <input type="checkbox" [checked]="allSelected()" [disabled]="unavailable()" (change)="selectAll($any($event.target).checked)" [attr.aria-label]="'Select all versions' | translate" />
                   <span></span>
                 </label>
               </th>
@@ -75,7 +90,7 @@ import { versionsText } from './text';
               <tr>
                 <td>
                   <label class="c8y-checkbox">
-                    <input type="checkbox" [checked]="selected().has(v.sourceId)" (change)="select(v.sourceId, $any($event.target).checked)" [attr.aria-label]="('Select version' | translate) + ' ' + v.version" />
+                    <input type="checkbox" [checked]="selected().has(v.sourceId)" [disabled]="unavailable()" (change)="select(v.sourceId, $any($event.target).checked)" [attr.aria-label]="('Select version' | translate) + ' ' + v.version" />
                     <span></span>
                   </label>
                 </td>
@@ -87,12 +102,12 @@ import { versionsText } from './text';
                     {{ v.version }}
                   }
                 </td>
-                <td>{{ binaryLabel[v.binary] | translate }}</td>
+                <td>{{ unavailable() ? '–' : (binaryLabel[v.binary] | translate) }}</td>
                 <td>
                   @if (v.imported) {
-                    <i c8yIcon="check" class="text-success"></i> {{ 'Imported' | translate }}
+                    <i c8yIcon="check" class="text-success"></i> {{ 'Added' | translate }}
                   } @else if (v.excluded) {
-                    <span class="text-muted" [title]="'Removed from this import; follow does not add it again.' | translate">{{ 'Removed' | translate }}</span>
+                    <span class="text-muted" [title]="'Removed from this tenant; automatic updates do not add it again.' | translate">{{ 'Removed' | translate }}</span>
                   } @else {
                     <span class="text-muted">–</span>
                   }
@@ -102,24 +117,31 @@ import { versionsText } from './text';
           </tbody>
         </table>
         <div class="card-footer separator d-flex a-i-center gap-16 flex-wrap">
+          @if (!unavailable()) {
           <fieldset class="d-flex gap-16 m-0">
             <legend class="sr-only">{{ 'Update mode' | translate }}</legend>
             <label class="c8y-radio">
               <input type="radio" name="mode" value="pinned" [(ngModel)]="mode" />
-              <span></span><span>{{ 'Pin: keep the selected versions' | translate }}</span>
+              <span></span><span>{{ 'Pinned: keep the selected versions' | translate }}</span>
             </label>
             <label class="c8y-radio">
               <input type="radio" name="mode" value="follow" [(ngModel)]="mode" />
               <span></span><span>{{ 'Follow: add new versions automatically' | translate }}</span>
             </label>
           </fieldset>
+          }
           <div class="m-l-auto d-flex gap-8">
             @if (imp(); as i) {
-              <button class="btn btn-default" type="button" [disabled]="busy()" (click)="remove(i)">{{ 'Remove import' | translate }}</button>
-              <button class="btn btn-primary" type="button" [disabled]="busy() || !changed()" (click)="save(i)">{{ 'Save changes' | translate }}</button>
+              @if (i.mode === 'follow' && !unavailable()) {
+                <button class="btn btn-default" type="button" [disabled]="busy()" (click)="sync(i)">{{ 'Sync now' | translate }}</button>
+              }
+              <button class="btn btn-default" type="button" [disabled]="busy()" (click)="remove(i)">{{ 'Remove' | translate }}</button>
+              @if (!unavailable()) {
+                <button class="btn btn-primary" type="button" [disabled]="busy() || !changed()" (click)="save(i)">{{ 'Save changes' | translate }}</button>
+              }
             } @else {
               <button class="btn btn-primary" type="button" [disabled]="busy() || !selected().size" (click)="importPackage()">
-                {{ 'Import' | translate }} ({{ selected().size }})
+                {{ 'Add to this tenant' | translate }} ({{ selected().size }})
               </button>
             }
           </div>
@@ -133,6 +155,7 @@ export class PackageDetailComponent implements OnInit {
   private alert = inject(AlertService);
   private modal = inject(ModalService);
   private route = inject(ActivatedRoute);
+  private router = inject(Router);
   readonly root = HUB_ROOT;
   readonly binaryLabel = { hub: 'Served by the hub', external: 'External URL', provided: 'Provided by the device' } as const;
 
@@ -141,6 +164,8 @@ export class PackageDetailComponent implements OnInit {
   selected = signal(new Set<string>());
   loading = signal(true);
   busy = signal(false);
+  /** The hub no longer shows the package to this tenant; the page then shows what was added. */
+  unavailable = signal(false);
   mode: 'pinned' | 'follow' = 'pinned';
 
   catalogNames = computed(() => (this.pkg()?.catalogs ?? []).map((c) => c.name).join(', '));
@@ -157,8 +182,13 @@ export class PackageDetailComponent implements OnInit {
     const { owner, sourceId } = this.route.snapshot.params;
     this.loading.set(true);
     try {
-      const [p, imports] = await Promise.all([this.hub.package(owner, sourceId), this.hub.imports()]);
-      const i = imports.find((x) => x.ownerTenant === p.ownerTenant && x.sourceId === p.sourceId) ?? null;
+      const [found, imports] = await Promise.all([this.hub.package(owner, sourceId).catch((e) => e as unknown), this.hub.imports()]);
+      const i = imports.find((x) => x.ownerTenant === owner && x.sourceId === sourceId) ?? null;
+      // Withdrawn, or in no subscribed catalog: 404 at the hub, but the package is still in this tenant.
+      const gone = found instanceof HubError && found.status === 404 && !!i;
+      if (found instanceof Error && !gone) throw found;
+      const p = gone ? packageFromImport(i!) : (found as PackageDetail);
+      this.unavailable.set(gone);
       p.versions.sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }));
       this.pkg.set(p);
       this.imp.set(i);
@@ -204,7 +234,7 @@ export class PackageDetailComponent implements OnInit {
         merge,
       });
       const skipped = res.skippedVersions?.length ? ` Skipped versions that already exist locally: ${res.skippedVersions.join(', ')}.` : '';
-      this.alert.success(`Imported ${p.name} into the ${p.kind} repository.${skipped}`);
+      this.alert.success(`Added ${p.name} to this tenant.${skipped}`);
       await this.load();
     } catch (e) {
       if (!merge && e instanceof HubError && e.status === 409 && e.message.includes('merge')) {
@@ -221,7 +251,7 @@ export class PackageDetailComponent implements OnInit {
     try {
       await this.modal.confirm(
         'Package already exists',
-        `This tenant's repository already has a ${p.kind} item named "${p.name}". Add the selected versions to it? Its own versions stay as they are.`,
+        `This tenant already has a ${p.kind} item named "${p.name}". Add the selected versions to it? Its own versions stay as they are.`,
         Status.INFO,
         { ok: 'Add to existing item', cancel: 'Cancel' },
       );
@@ -250,19 +280,12 @@ export class PackageDetailComponent implements OnInit {
     }
   }
 
-  async remove(i: ImportInfo) {
-    const what = i.merged
-      ? `This removes ${versionsText(i.versions.length, 'hub version')} from "${i.name}". The item and its own versions stay.`
-      : `This deletes "${i.name}" and ${versionsText(i.versions.length, 'version')} from this tenant's repository. Devices can no longer install them.`;
-    try {
-      await this.modal.confirm('Remove import', what, Status.DANGER, { ok: 'Remove', cancel: 'Cancel' });
-    } catch {
-      return;
-    }
+  async sync(i: ImportInfo) {
     this.busy.set(true);
     try {
-      await this.hub.removeImport(i.localId);
-      this.alert.success(`Removed ${i.name}.`);
+      const r = await this.hub.syncImport(i.localId);
+      const msg = syncMessage(i.name, r);
+      this.alert[msg.type](msg.text);
       await this.load();
     } catch (e) {
       this.alert.addServerFailure(e);
@@ -270,4 +293,32 @@ export class PackageDetailComponent implements OnInit {
       this.busy.set(false);
     }
   }
+
+  async remove(i: ImportInfo) {
+    if (!(await confirmRemoveImport(this.modal, i))) return;
+    this.busy.set(true);
+    try {
+      await this.hub.removeImport(i.localId);
+      this.alert.success(`Removed ${i.name}.`);
+      await this.router.navigate(['/', this.root, 'in-tenant']);
+    } catch (e) {
+      this.alert.addServerFailure(e);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}
+
+/** What this tenant still knows about a package the hub no longer shows it. */
+function packageFromImport(i: ImportInfo): PackageDetail {
+  return {
+    ownerTenant: i.ownerTenant,
+    sourceId: i.sourceId,
+    name: i.name,
+    kind: i.kind,
+    catalogs: [],
+    status: 'imported',
+    localId: i.localId,
+    versions: i.versions.map((v) => ({ sourceId: v.sourceId, version: v.version, patchOf: v.patchOf, binary: 'hub', imported: true })),
+  };
 }

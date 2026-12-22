@@ -1,17 +1,17 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, output, signal } from '@angular/core';
 import { AlertService, CoreModule } from '@c8y/ngx-components';
 import { Catalog, HubService } from './hub.service';
 
-/** Catalogs offered to this tenant, with a Subscribe switch each. */
+/** Catalogs offered to this tenant, with a Subscribe switch each. A panel above the list in Add from hub. */
 @Component({
   selector: 'hub-catalogs',
   standalone: true,
   imports: [CoreModule],
   template: `
-    <c8y-title>{{ 'Software hub' | translate }}</c8y-title>
-    <div class="card content-fullpage">
-      <div class="card-header separator">
-        <h4 class="card-title">{{ 'Catalogs offered to this tenant' | translate }}</h4>
+    <div class="card m-b-0">
+      <div class="card-header separator d-flex a-i-center">
+        <h4 class="card-title">{{ 'Catalogs' | translate }}</h4>
+        <button class="btn btn-dot m-l-auto" type="button" [title]="'Close' | translate" (click)="closed.emit()"><i c8yIcon="times"></i></button>
       </div>
       @if (loading()) {
         <c8y-loading></c8y-loading>
@@ -23,42 +23,25 @@ import { Catalog, HubService } from './hub.service';
           [horizontal]="false"
         ></c8y-ui-empty-state>
       } @else {
-        <table class="table table-striped hub-table">
-          <thead>
-            <tr>
-              <th>{{ 'Catalog' | translate }}</th>
-              <th>{{ 'Owner' | translate }}</th>
-              <th class="text-right">{{ 'Packages' | translate }}</th>
-              <th>{{ 'Subscribed' | translate }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (c of catalogs(); track c.ownerTenant + c.id) {
-              <tr>
-                <td>
-                  <strong>{{ c.name }}</strong>
-                  @if (c.description) {
-                    <div class="text-muted small">{{ c.description }}</div>
-                  }
-                </td>
-                <td>{{ c.ownerTenant }}</td>
-                <td class="text-right">{{ c.packageCount ?? 0 }}</td>
-                <td>
-                  <label class="c8y-switch">
-                    <input
-                      type="checkbox"
-                      [checked]="c.subscribed"
-                      [disabled]="busy() === c.id"
-                      (change)="toggle(c)"
-                      [attr.aria-label]="('Subscribe to' | translate) + ' ' + c.name"
-                    />
-                    <span></span>
-                  </label>
-                </td>
-              </tr>
-            }
-          </tbody>
-        </table>
+        <ul class="list-group m-b-0">
+          @for (c of catalogs(); track c.ownerTenant + c.id) {
+            <li class="list-group-item d-flex a-i-center gap-16">
+              <div style="min-width: 0">
+                <strong>{{ c.name }}</strong>
+                @if (c.description) {
+                  <div class="text-muted small">{{ c.description }}</div>
+                }
+                <div class="text-muted small">
+                  {{ c.packageCount ?? 0 }} {{ (c.packageCount === 1 ? 'package' : 'packages') | translate }} · {{ 'Owner' | translate }} {{ c.ownerTenant }}
+                </div>
+              </div>
+              <label class="c8y-switch m-l-auto" [title]="(c.subscribed ? 'Subscribed' : 'Not subscribed') | translate">
+                <input type="checkbox" [checked]="c.subscribed" [disabled]="busy() === c.id" (change)="toggle(c)" [attr.aria-label]="('Subscribe to' | translate) + ' ' + c.name" />
+                <span></span>
+              </label>
+            </li>
+          }
+        </ul>
       }
     </div>
   `,
@@ -69,6 +52,9 @@ export class CatalogsComponent implements OnInit {
   catalogs = signal<Catalog[]>([]);
   loading = signal(true);
   busy = signal<string | null>(null);
+  /** A subscription was added or removed. */
+  changed = output<void>();
+  closed = output<void>();
 
   ngOnInit() {
     this.load();
@@ -89,11 +75,12 @@ export class CatalogsComponent implements OnInit {
     try {
       if (c.subscribed && c.subscriptionId) {
         await this.hub.unsubscribe(c.subscriptionId);
-        this.alert.success(`Unsubscribed from ${c.name}. Imported packages stay in the repository.`);
+        this.alert.success(`Unsubscribed from ${c.name}. Packages already added stay in this tenant.`);
       } else {
         await this.hub.subscribe(c);
         this.alert.success(`Subscribed to ${c.name}.`);
       }
+      this.changed.emit();
       await this.load();
     } catch (e) {
       this.alert.addServerFailure(e);

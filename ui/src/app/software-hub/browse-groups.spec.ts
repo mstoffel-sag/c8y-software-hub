@@ -1,4 +1,4 @@
-import { groupPackages, groupStatus, importCatalog, importable, removable, runLimited } from './browse-groups';
+import { groupPackages, groupStatus, importCatalog, importable, runLimited } from './browse-groups';
 import { PackageSummary } from './hub.service';
 
 const pkg = (over: Partial<PackageSummary>): PackageSummary => ({
@@ -90,9 +90,5 @@ describe('bulk actions', () => {
     expect(importable({ status: 'not_imported' })).toBe(true);
     expect(importable({ status: 'imported' })).toBe(false);
     expect(importable({ status: 'update_available' })).toBe(false);
-  });
-  it('removes only packages with a local item', () => {
-    expect(removable({ localId: '42' })).toBe(true);
-    expect(removable({})).toBe(false);
   });
 });
