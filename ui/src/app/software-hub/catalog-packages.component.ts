@@ -30,7 +30,7 @@ interface Item {
     <c8y-title>{{ catalog()?.name ?? ('Catalog' | translate) }}</c8y-title>
     @for (c of catalog() ? [catalog()!] : []; track c.id) {
       <c8y-breadcrumb>
-        <c8y-breadcrumb-item icon="cloud-download" [label]="'Software hub' | translate" [path]="'/' + root + '/my-catalogs'"></c8y-breadcrumb-item>
+        <c8y-breadcrumb-item icon="cloud-download" [label]="'Software hub' | translate" [path]="'/' + root + '/publish'"></c8y-breadcrumb-item>
         <c8y-breadcrumb-item [label]="c.name"></c8y-breadcrumb-item>
       </c8y-breadcrumb>
     }

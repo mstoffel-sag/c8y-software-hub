@@ -120,7 +120,7 @@ interface Draft {
             @for (c of catalogs(); track c.id) {
               <tr>
                 <td>
-                  <a [routerLink]="['/', root, 'my-catalogs', c.id]"><strong>{{ c.name }}</strong></a>
+                  <a [routerLink]="['/', root, 'publish', c.id]"><strong>{{ c.name }}</strong></a>
                   @if (c.description) {
                     <div class="text-muted small">{{ c.description }}</div>
                   }
@@ -141,7 +141,7 @@ interface Draft {
                   }
                 </td>
                 <td class="text-right text-nowrap p-r-16">
-                  <a class="btn btn-default btn-sm" [routerLink]="['/', root, 'my-catalogs', c.id]">{{ 'Packages' | translate }}</a>
+                  <a class="btn btn-default btn-sm" [routerLink]="['/', root, 'publish', c.id]">{{ 'Packages' | translate }}</a>
                   <button class="btn btn-default btn-sm m-l-4" type="button" (click)="startEdit(c)" [disabled]="!!draft()">{{ 'Edit' | translate }}</button>
                   <button class="btn btn-danger btn-sm m-l-4" type="button" (click)="remove(c)">{{ 'Delete' | translate }}</button>
                 </td>

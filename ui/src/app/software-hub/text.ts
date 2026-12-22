@@ -12,7 +12,7 @@ export function syncMessage(name: string, r: Pick<SyncOutcome, 'added' | 'deprec
   if (r.notSubscribed) {
     const n = r.updatesAvailable;
     const waiting = n ? ` The owner has ${n} new ${n === 1 ? 'version' : 'versions'}.` : '';
-    return { type: 'warning', text: `${name}: nothing added, because this tenant is not subscribed to a catalog with this package.${waiting} Subscribe on the Catalogs tab to follow it.` };
+    return { type: 'warning', text: `${name}: nothing added, because this tenant is not subscribed to a catalog with this package.${waiting} Subscribe under Add from hub > Manage catalogs to follow it.` };
   }
   if (r.updatesAvailable === undefined) return { type: 'warning', text: `${name}: could not read the versions at the owner. Try again later.` };
   if (r.updatesAvailable) return { type: 'warning', text: `${name}: nothing added, because this item already has its own versions with the same numbers.` };

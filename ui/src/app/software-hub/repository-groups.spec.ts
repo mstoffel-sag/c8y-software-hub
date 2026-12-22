@@ -1,9 +1,9 @@
 import { IManagedObject } from '@c8y/client';
 import { ImportInfo } from './hub.service';
-import { RepositoryItem, filterItems, groupItems, hubSummary, splitPatches, toRepositoryItem } from './repository-groups';
+import { RepositoryItem, filterItems, groupItems, hubSummary, needsAttention, splitPatches, toRepositoryItem } from './repository-groups';
 
-const item = (over: Partial<RepositoryItem>): RepositoryItem => ({ id: '1', name: 'tedge-command-plugin', versionCount: 1, legacy: false, ...over });
-const noFilter = { q: '', softwareType: '', deviceType: '', origin: '' } as const;
+const item = (over: Partial<RepositoryItem>): RepositoryItem => ({ id: '1', kind: 'software', name: 'tedge-command-plugin', versionCount: 1, legacy: false, ...over });
+const noFilter = { q: '', kind: '', softwareType: '', deviceType: '', origin: '' } as const;
 
 describe('toRepositoryItem', () => {
   it('reads type, device type, versions and hub origin', () => {
@@ -17,6 +17,7 @@ describe('toRepositoryItem', () => {
     } as unknown as IManagedObject;
     expect(toRepositoryItem(mo)).toEqual({
       id: '7',
+      kind: 'software',
       name: 'gittyup',
       description: undefined,
       softwareType: 'apt',
@@ -48,6 +49,25 @@ describe('groupItems', () => {
   });
 });
 
+describe('groupItems across kinds', () => {
+  it('keeps software and firmware of the same name in separate rows', () => {
+    const groups = groupItems([item({ id: '1' }), item({ id: '2', kind: 'firmware' })]);
+    expect(groups.map((g) => g.kind)).toEqual(['software', 'firmware']);
+  });
+});
+
+describe('needsAttention', () => {
+  const hub = { catalogId: '42', merged: false, deprecated: false };
+  const info = (over: Partial<ImportInfo>) => ({ mode: 'pinned', updatesAvailable: 0, ...over }) as ImportInfo;
+
+  it('is true for new versions and withdrawn packages only', () => {
+    expect(needsAttention(item({ hub }), new Map([['1', info({ updatesAvailable: 1 })]]))).toBe(true);
+    expect(needsAttention(item({ hub: { ...hub, deprecated: true } }), new Map())).toBe(true);
+    expect(needsAttention(item({ hub }), new Map([['1', info({})]]))).toBe(false);
+    expect(needsAttention(item({}), new Map())).toBe(false);
+  });
+});
+
 describe('filterItems', () => {
   const items = [
     item({ id: '1', softwareType: 'apt', hub: { catalogId: '42', merged: false, deprecated: false } }),
@@ -57,6 +77,11 @@ describe('filterItems', () => {
 
   it('filters single items, so a type filter leaves that type in the row', () => {
     expect(filterItems(items, { ...noFilter, softwareType: 'apk' }).map((i) => i.id)).toEqual(['2']);
+  });
+
+  it('filters by kind', () => {
+    const both = [item({ id: '1' }), item({ id: '2', kind: 'firmware' })];
+    expect(filterItems(both, { ...noFilter, kind: 'firmware' }).map((i) => i.id)).toEqual(['2']);
   });
 
   it('separates local items from hub items', () => {

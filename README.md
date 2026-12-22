@@ -24,21 +24,21 @@ In both modes:
 
 - Catalogs, catalog subscriptions, pinned and follow imports (also merged into an existing item), binary download.
 - UI plugin `software-hub-ui` for Device Management, under Management > Software hub:
-  - Catalog owners get **My catalogs**: create, edit and delete catalogs, choose the subtenants they are
+  - Every tenant gets **In this tenant**: its software and firmware, local and from the hub, in one list with one
+    row per name and one tag per software type. "Needs attention" shows packages with new versions or withdrawn by
+    their owner. Packages are updated, synced and removed here. Device Management's own pages stay as they are.
+  - Subscribers get **Add from hub**: packages this tenant doesn't have yet, to add in bulk, pinned or kept up to
+    date automatically. Manage catalogs opens the catalog subscriptions above the list.
+  - Catalog owners get **Publish**: create, edit and delete catalogs, choose the subtenants they are
     offered to, publish packages, and see which tenants subscribed.
-  - Subtenants get **Browse**, **Catalogs** and **Imported**. Imported items are labeled in the software
-    and firmware repository.
+  - Imported items are labeled in the software and firmware repository.
 - Followed packages get new versions from a background sync every `HUB_SYNC_INTERVAL_SECONDS` (default 300);
-  Imported has Sync now. Versions removed from an import stay removed.
+  In this tenant and the package page have Sync now. Versions removed from an import stay removed.
 - Curation (platform mode): an enterprise can publish packages it imported from a management catalog offered to
   all tenants; its subtenants' devices download through two hops to the binary in management.
 - Firmware patches are offered and imported with their base version.
 - Packages the owner withdraws stay in subscribers' repositories, marked "Withdrawn by owner"; devices can no
   longer download them through the hub.
-- Browse shows one row per package name, with one tag per software type (apk, apt, rpm). Tick rows to import
-  them in bulk (Pin or Follow) or to remove their imports.
-- Software hub > **Software** and **Firmware** list the tenant's own items with the same grouping and their hub status.
-  Device Management's own repository pages stay as they are.
 - Milestones 4 and 5 are not yet verified end to end; their OpenSpec changes stay open until they are.
 
 ## Build

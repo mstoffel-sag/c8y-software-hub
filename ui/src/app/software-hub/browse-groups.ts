@@ -1,7 +1,7 @@
 import { PackageSummary } from './hub.service';
 
 /**
- * One row in Browse: the packages of one owner with the same kind and name, one per software type
+ * One row in Add from hub: the packages of one owner with the same kind and name, one per software type
  * (apt, apk, rpm for the same thin-edge.io plugin). A package with one type is a group of one.
  */
 export interface PackageGroup {
@@ -61,11 +61,8 @@ export function groupStatus(members: Pick<PackageSummary, 'status'>[]): GroupSta
   return imported ? 'partly_imported' : 'not_imported';
 }
 
-/** Packages that are not imported yet: what Import selected acts on. */
+/** Packages that are not imported yet: what Add to this tenant acts on. */
 export const importable = (p: Pick<PackageSummary, 'status'>) => p.status === 'not_imported';
-
-/** Packages with a local item in this tenant: what Remove selected acts on. */
-export const removable = (p: Pick<PackageSummary, 'localId'>) => !!p.localId;
 
 /** The catalog an import is recorded against: the filtered catalog when the package is in it, else its first. */
 export function importCatalog(p: Pick<PackageSummary, 'catalogs'>, filterCatalog: string): string | undefined {

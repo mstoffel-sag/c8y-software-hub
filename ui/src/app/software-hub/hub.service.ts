@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { FetchClient } from '@c8y/client';
 
 const BASE = '/service/software-hub';
@@ -109,6 +109,8 @@ export class HubError extends Error {
 export class HubService {
   private fetchClient = inject(FetchClient);
   private ownerInfo?: Promise<OwnerInfo>;
+  /** Local ids of the packages added last, so In this tenant can show just those. */
+  readonly justAdded = signal<string[]>([]);
 
   /** Whether this tenant owns catalogs. Cached; a failure (hub not reachable) counts as "not an owner". */
   owner(refresh = false): Promise<OwnerInfo> {
