@@ -9,7 +9,7 @@ Pinned, Follow, and Keep up to date automatically. Catalog subscriptions were in
 
 - **Pin** and **Unpin** for the selected packages on In this tenant.
 - One wording everywhere: a package is Pinned or Not pinned; a row with both is Partly pinned.
-- Add from hub has a Pin added packages checkbox, on by default. The default behavior stays the same.
+- The Add to this tenant dialog asks whether to pin the packages, on by default. The default behavior stays the same.
 - **Catalogs** is its own tab instead of a panel of Add from hub.
 
 ## Capabilities
