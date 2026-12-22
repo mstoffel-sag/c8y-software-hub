@@ -5,6 +5,7 @@ import { AlertService, CoreModule, ModalService } from '@c8y/ngx-components';
 import { HubService, ImportInfo } from './hub.service';
 import { HUB_ROOT } from './tabs.factory';
 import { confirmRemoveImport } from './remove-import';
+import { syncMessage } from './text';
 
 /** Local packages that came from the hub. */
 @Component({
@@ -114,7 +115,8 @@ export class ImportedComponent implements OnInit {
     this.busy.set(i.localId);
     try {
       const r = await this.hub.syncImport(i.localId);
-      this.alert.success(r.added.length ? `${i.name}: added ${r.added.join(', ')}.` : `${i.name} is up to date.`);
+      const msg = syncMessage(i.name, r);
+      this.alert[msg.type](msg.text);
       await this.load();
     } catch (e) {
       this.alert.addServerFailure(e);

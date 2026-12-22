@@ -91,7 +91,7 @@ the standard inventory permissions apply.
 | GET | `/packages/{ownerTenant}/{sourceId}` | Subtenant | Package detail with versions |
 | GET / POST | `/imports` | Subtenant | `{sourceId, catalogId?, mode: "pinned" \| "follow", versions: "all" \| [ids]}` |
 | GET / PATCH / DELETE | `/imports/{localId}` | Subtenant | `{mode?, addVersions?, removeVersions?}`; GET returns `deprecated` when the owner withdrew the package |
-| POST | `/imports/{localId}/sync` | Subtenant | Sync one import now; returns the import and the versions `added` |
+| POST | `/imports/{localId}/sync` | Subtenant | Sync one import now; returns the import, the versions `added`, and `notSubscribed` when follow can't add any |
 | GET | `/binaries/{sourceVersionId}` | Devices | Streams the binary if this tenant imported the version and the owner still publishes it in a catalog offered to this tenant |
 
 ### Why the hub requests `ROLE_TENANT_MANAGEMENT_READ`

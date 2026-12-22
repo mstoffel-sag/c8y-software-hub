@@ -10,6 +10,7 @@ import { BsModalService } from 'ngx-bootstrap/modal';
 import { Observable } from 'rxjs';
 import { HubService, ImportInfo } from './hub.service';
 import { confirmRemoveImport } from './remove-import';
+import { syncMessage } from './text';
 import { HUB_ROOT } from './tabs.factory';
 import {
   RepositoryFilter,
@@ -394,7 +395,8 @@ export class RepositoryListComponent implements OnInit {
   async sync(m: RepositoryItem) {
     await this.run(async () => {
       const r = await this.hub.syncImport(m.id);
-      this.alert.success(r.added.length ? `${m.name}: added ${r.added.join(', ')}.` : `${m.name} is up to date.`);
+      const msg = syncMessage(m.name, r);
+      this.alert[msg.type](msg.text);
     });
   }
 

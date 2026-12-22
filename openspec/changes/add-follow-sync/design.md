@@ -25,4 +25,5 @@ catalog is still offered and subscribed, then create the missing versions as a m
   flag changed, and otherwise refreshes `lastSync` of a followed import at most once an hour, to keep
   inventory churn low.
 - **Manual sync.** `POST /imports/{localId}/sync` runs the same logic for one import with the caller's
-  credentials; the Imported view has a Sync now button for followed imports.
+  credentials; the Imported view has a Sync now button for followed imports. It always writes `lastSync`,
+  and says when nothing was added because the tenant is not subscribed (`notSubscribed`).

@@ -7,6 +7,7 @@ import { HubError, HubService, ImportInfo, PackageDetail } from './hub.service';
 import { StatusBadgeComponent } from './status-badge.component';
 import { HUB_ROOT } from './tabs.factory';
 import { confirmRemoveImport } from './remove-import';
+import { syncMessage } from './text';
 
 /** One package: pick versions and import it, or change an existing import. */
 @Component({
@@ -257,7 +258,8 @@ export class PackageDetailComponent implements OnInit {
     this.busy.set(true);
     try {
       const r = await this.hub.syncImport(i.localId);
-      this.alert.success(r.added.length ? `${i.name}: added ${r.added.join(', ')}.` : `${i.name} is up to date.`);
+      const msg = syncMessage(i.name, r);
+      this.alert[msg.type](msg.text);
       await this.load();
     } catch (e) {
       this.alert.addServerFailure(e);

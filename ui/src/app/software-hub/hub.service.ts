@@ -65,6 +65,13 @@ export interface ImportInfo {
   updatesAvailable?: number;
 }
 
+/** Answer of a sync: the import as it is now, and what the sync did. */
+export interface SyncOutcome extends ImportInfo {
+  added: string[];
+  /** Not subscribed to a catalog the package is in, so follow adds nothing. */
+  notSubscribed?: boolean;
+}
+
 export type OfferedTo = 'all' | string[];
 
 export interface OwnedCatalog extends Catalog {
@@ -168,7 +175,7 @@ export class HubService {
 
   /** Brings a followed import up to date now instead of waiting for the background sync. */
   syncImport(localId: string) {
-    return this.call<ImportInfo & { added: string[] }>('POST', `/imports/${localId}/sync`);
+    return this.call<SyncOutcome>('POST', `/imports/${localId}/sync`);
   }
 
   removeImport(localId: string) {
